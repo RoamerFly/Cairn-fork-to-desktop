@@ -111,7 +111,7 @@ def install_window_lifecycle(window, host, icon_path: Path) -> None:
                     return
                 host.service.stop()
                 if host.service.status()["server"]:
-                    raise RuntimeError("服务停止后仍可访问，请在控制中心检查运行状态。")
+                    raise RuntimeError("服务停止后仍可访问，请在“运行环境”弹窗检查运行状态。")
             except Exception as exc:
                 message = str(exc)
                 script = "window.closeFailed(" + json.dumps(message, ensure_ascii=False) + ")"

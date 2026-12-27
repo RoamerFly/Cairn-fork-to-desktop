@@ -63,7 +63,7 @@ Windows 版需要 Microsoft Edge WebView2 Runtime（Windows 11 默认自带，Wi
 
 ## 应用图标
 
-应用图标由图像生成工具生成，使用石标与图节点主题。源图为 `assets/cairn.png`，Windows 多尺寸图标为 `assets/cairn.ico`；构建时嵌入 EXE，运行时用于窗口、控制中心和关于页。图标生成说明见 [图标来源](assets/README.md)。
+应用图标由图像生成工具生成，使用石标与图节点主题。源图为 `assets/cairn.png`，Windows 多尺寸图标为 `assets/cairn.ico`；构建时嵌入 EXE，运行时用于窗口、托盘与关于页。图标生成说明见 [图标来源](assets/README.md)。
 
 ## 发布前检查
 

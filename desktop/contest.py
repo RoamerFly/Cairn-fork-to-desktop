@@ -42,7 +42,7 @@ def write_json(path, value):
 
 def model_reply(key, model, messages, thinking):
     if not key:
-        raise ValueError("请先在控制中心保存模型密钥。")
+        raise ValueError("请先在“设置”页保存模型密钥。")
     try:
         request = urllib.request.Request(
             _api_base() + "/chat/completions",

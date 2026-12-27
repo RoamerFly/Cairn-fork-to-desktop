@@ -138,7 +138,7 @@ python capture_run.py --out runs.json --title "示例任务" --source https://ex
 
 图页布局和关闭偏好独立保存。运行日志写入 EXE 同级 `CairnDesktopData/logs/desktop.log`，超过 2 MB 时轮转到 `desktop.previous.log`，重启后仍可查看与复制。状态轮询只在日志变化时更新文本，避免打断鼠标选区。构建、拉取和停止命令设有超时，运行环境弹窗可取消当前操作；退出会先取消正在运行的控制操作，再停止本目录的服务。若 8000 端口属于其他位置的服务，程序会显示占用状态，不会误停该服务。Worker 镜像固定到已验证的摘要，避免 `latest` 在不同机器上指向不同内容。运行时更新先解压到临时目录再替换，失败时保留旧版本。
 
-核心本机执行路径现支持 Windows 进程树终止，Pi 使用系统原生会话目录（可用 `CAIRN_LOCAL_SESSION_ROOT` 指定）；桌面控制中心仍采用 Docker 模式。结构化漏洞结果不再静默裁剪发现数量、证据、步骤或长字段，并显示整理时间、模型及过期提示。结果来自模型整理，只能以原始事实和执行记录为依据核对。
+核心本机执行路径现支持 Windows 进程树终止，Pi 使用系统原生会话目录（可用 `CAIRN_LOCAL_SESSION_ROOT` 指定）；桌面端仍采用 Docker 模式。结构化漏洞结果不再静默裁剪发现数量、证据、步骤或长字段，并显示整理时间、模型及过期提示。结果来自模型整理，只能以原始事实和执行记录为依据核对。
 
 顶部“设置”页集中管理 DeepSeek 密钥、模型、任务输出语言、图布局、人工操作名称、详情面板宽度和本机存储入口。密钥留空时复用已保存配置，不回传到页面；图偏好保存后立即应用。模型与语言保存后需通过“构建并启动”重新启动服务，运行中的任务请先完成或停止。
 
@@ -148,11 +148,11 @@ python capture_run.py --out runs.json --title "示例任务" --source https://ex
 
 ### 数据目录与阶段归档
 
-首次启动时，EXE 同级会自动创建 `CairnDesktopData`：`app` 保存解压的运行文件，`data` 保存配置与 SQLite 数据库，`output/<项目 ID>/workspace` 保存 Agent 的工作文件，`output/<项目 ID>/codex` 保存 Codex 会话。DeepSeek API Key 以明文保存在 `CairnDesktopData\data\dispatch.yaml`，不会被打包进 EXE。控制中心不回传已保存密钥；输入框留空会复用本机配置。`data/ui.json` 保存图布局和面板宽度，`data/webview` 保存浏览器运行数据。旧版 `%LOCALAPPDATA%\CairnDesktop` 的配置和数据库会复制到新目录，旧文件保留。请把 EXE 放在可写目录；复制 EXE 时连同 `CairnDesktopData` 一起复制即可迁移状态。可用 `CAIRN_DESKTOP_STORAGE_ROOT` 覆盖存储根目录。Cairn API 服务仅监听 `127.0.0.1:8000`；桌面 UI 使用独立的随机本地端口，只绑定回环地址。
+首次启动时，EXE 同级会自动创建 `CairnDesktopData`：`app` 保存解压的运行文件，`data` 保存配置与 SQLite 数据库，`output/<项目 ID>/workspace` 保存 Agent 的工作文件，`output/<项目 ID>/codex` 保存 Codex 会话。DeepSeek API Key 以明文保存在 `CairnDesktopData\data\dispatch.yaml`，不会被打包进 EXE。设置页不回传已保存密钥；输入框留空会复用本机配置。`data/ui.json` 保存图布局和面板宽度，`data/webview` 保存浏览器运行数据。旧版 `%LOCALAPPDATA%\CairnDesktop` 的配置和数据库会复制到新目录，旧文件保留。请把 EXE 放在可写目录；复制 EXE 时连同 `CairnDesktopData` 一起复制即可迁移状态。可用 `CAIRN_DESKTOP_STORAGE_ROOT` 覆盖存储根目录。Cairn API 服务仅监听 `127.0.0.1:8000`；桌面 UI 使用独立的随机本地端口，只绑定回环地址。
 
-每个 Worker 阶段结束后，原始输出和任务参数保存在 `workspace/.cairn/runs/<阶段-ID>/`；推理阶段的图快照保存在 `workspace/.cairn/prompts/`。Agent 主动生成的报告、请求记录等保存在工作目录中。控制中心和节点“执行记录”页都可打开任务文件。即使 Worker 容器被删除，挂载目录中的文件也会保留；Codex 会话文件在运行过程中持续写入。旧版未挂载目录的 Worker 文件仍在旧 Docker 容器内，需要另外导出，它们不会随数据库自动迁移。
+每个 Worker 阶段结束后，原始输出和任务参数保存在 `workspace/.cairn/runs/<阶段-ID>/`；推理阶段的图快照保存在 `workspace/.cairn/prompts/`。Agent 主动生成的报告、请求记录等保存在工作目录中。“运行环境”弹窗的“打开任务文件”和节点“执行记录”页都可打开任务文件。即使 Worker 容器被删除，挂载目录中的文件也会保留；Codex 会话文件在运行过程中持续写入。旧版未挂载目录的 Worker 文件仍在旧 Docker 容器内，需要另外导出，它们不会随数据库自动迁移。
 
-报告的具体文件名由任务与 Agent 决定，通常位于 `output/<项目 ID>/workspace/` 的子目录。控制中心和设置页均提供“打开任务文件／产物”入口，图页的“执行记录”可打开项目或阶段目录。阶段归档位于 `workspace/.cairn/runs/<阶段>/`，包含 `task.json`、`stdout.log`、`stderr.log`；Codex 会话在项目的 `codex/` 子目录。
+报告的具体文件名由任务与 Agent 决定，通常位于 `output/<项目 ID>/workspace/` 的子目录。“运行环境”弹窗和设置页均提供“打开任务文件／产物”入口，图页的“执行记录”可打开项目或阶段目录。阶段归档位于 `workspace/.cairn/runs/<阶段>/`，包含 `task.json`、`stdout.log`、`stderr.log`；Codex 会话在项目的 `codex/` 子目录。
 
 ### 运行
 
