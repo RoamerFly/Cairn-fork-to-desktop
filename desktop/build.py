@@ -1,7 +1,11 @@
-"""Build a one-file Windows launcher with the Cairn runtime embedded."""
+"""Build a one-file Windows launcher, portable archive and checksums."""
 
 from __future__ import annotations
 
+import hashlib
+import os
+import re
+import shutil
 import subprocess
 import sys
 import importlib.metadata
@@ -13,6 +17,26 @@ ROOT = Path(__file__).resolve().parents[1]
 DESKTOP = Path(__file__).resolve().parent
 ZIP_PATH = DESKTOP / "build" / "cairn-runtime.zip"
 DIST_PATH = DESKTOP / "dist_windows"
+PORTABLE_RUNTIME = DESKTOP / "build" / "inline" / "python"
+VERSION_PATH = DESKTOP / "version.txt"
+IGNORED_RUNTIME = ("__pycache__", "*.pyc", ".lock")
+
+
+def version() -> str:
+    text = VERSION_PATH.read_text(encoding="utf-8").strip()
+    if not re.fullmatch(r"\d+\.\d+\.\d+", text):
+        raise SystemExit(f"无效版本号：{VERSION_PATH} 应只包含 主.次.修订，例如 1.0.0")
+    return text
+
+
+def verify_version_resources() -> str:
+    current = version()
+    info = (DESKTOP / "version_info.txt").read_text(encoding="utf-8")
+    expected = (f"StringStruct('FileVersion','{current}')", f"StringStruct('ProductVersion','{current}')",
+                "filevers=(" + current.replace(".", ",") + ",0)")
+    if not all(item in info for item in expected):
+        raise SystemExit(f"version_info.txt 与 version.txt（{current}）不一致，请同步版本信息。")
+    return current
 
 
 def package_files() -> list[tuple[Path, str]]:
@@ -60,9 +84,48 @@ def build_payload() -> Path:
     return ZIP_PATH
 
 
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def write_checksums(dist: Path, names: list[str]) -> Path:
+    target = dist / "SHA256SUMS.txt"
+    lines = [f"{sha256_file(dist / name)}  {name}" for name in names if (dist / name).is_file()]
+    target.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return target
+
+
+def build_portable(dist: Path, current: str) -> Path:
+    python_dir = dist / "python"
+    if not (python_dir / "python.exe").is_file():
+        raise SystemExit("便携运行时缺失：请先执行 desktop/prepare_python.ps1，或把已发布便携包中的 python 目录解压到 desktop/build/inline/python。")
+    archive_path = dist / f"CairnDesktop-{current}-便携版.zip"
+    staged = archive_path.with_suffix(".zip.tmp")
+    with ZipFile(staged, "w", ZIP_DEFLATED) as archive:
+        archive.write(dist / "CairnDesktop.exe", "CairnDesktop.exe")
+        if (dist / "capture_run.py").is_file():
+            archive.write(dist / "capture_run.py", "capture_run.py")
+        for path in sorted(python_dir.rglob("*")):
+            if not path.is_file() or "__pycache__" in path.parts or path.suffix.lower() == ".pyc" or path.name == ".lock":
+                continue
+            archive.write(path, path.relative_to(dist).as_posix())
+    os.replace(staged, archive_path)
+    return archive_path
+
+
 def main() -> None:
     if sys.platform != "win32":
         raise SystemExit("Build the Windows EXE on Windows.")
+    current = verify_version_resources()
+    if not (PORTABLE_RUNTIME / "python.exe").is_file():
+        raise SystemExit(
+            "缺少便携 Python 运行时：" + str(PORTABLE_RUNTIME) + "\n"
+            "请先运行 desktop/prepare_python.ps1，或把已发布便携包中的 python 目录解压到 desktop/build/inline/python。"
+        )
     payload = build_payload()
     subprocess.run(
         [
@@ -75,20 +138,30 @@ def main() -> None:
             "--windowed",
             "--name",
             "CairnDesktop",
+            "--version-file",
+            str(DESKTOP / "version_info.txt"),
             "--icon",
             str(DESKTOP / "assets" / "cairn.ico"),
             "--distpath",
             str(DIST_PATH),
             "--workpath",
-            str(DESKTOP / "build" / "pyinstaller"),
+            str(payload.parent / "pyinstaller"),
             "--specpath",
-            str(DESKTOP / "build"),
+            str(payload.parent),
             "--add-data",
             f"{payload};.",
             "--add-data",
             f"{DESKTOP / 'web'};web",
             "--add-data",
             f"{DESKTOP / 'assets'};assets",
+            "--add-data",
+            f"{DESKTOP / 'version.txt'};.",
+            "--add-data",
+            f"{DESKTOP / 'capture_run.py'};.",
+            "--add-data",
+            f"{DESKTOP / 'puzzle_steps.py'};.",
+            "--add-data",
+            f"{DESKTOP / 'sandbox_task.py'};.",
             "--collect-all",
             "webview",
             str(DESKTOP / "web_main.py"),
@@ -96,13 +169,14 @@ def main() -> None:
         cwd=ROOT,
         check=True,
     )
-    for old_update in DIST_PATH.glob("CairnDesktop-*-update.exe"):
-        if old_update.is_file() and old_update.parent.resolve() == DIST_PATH.resolve():
-            try:
-                old_update.unlink()
-            except PermissionError:
-                raise SystemExit(f"Close the running old version, then remove {old_update.name} and rebuild.")
+    shutil.copyfile(DESKTOP / "capture_run.py", DIST_PATH / "capture_run.py")
+    shutil.copytree(PORTABLE_RUNTIME, DIST_PATH / "python", dirs_exist_ok=True,
+                    ignore=shutil.ignore_patterns(*IGNORED_RUNTIME))
+    portable = build_portable(DIST_PATH, current)
+    checksums = write_checksums(DIST_PATH, ["CairnDesktop.exe", "capture_run.py", portable.name])
     print(DIST_PATH / "CairnDesktop.exe")
+    print(portable)
+    print(checksums)
 
 
 if __name__ == "__main__":

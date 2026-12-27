@@ -19,10 +19,12 @@ if not exist "%VENV_PY%" (
     if errorlevel 1 goto :failed
 )
 
-"%VENV_PY%" -c "import PyInstaller, customtkinter, PIL, webview, yaml, importlib.metadata; assert importlib.metadata.version('pywebview') == '6.2.1'" >nul 2>&1
+"%VENV_PY%" -m pip install --disable-pip-version-check -q -r "%SCRIPT_DIR%requirements-dev.txt"
+if errorlevel 1 goto :failed
+"%VENV_PY%" -c "import PyInstaller, PIL, webview, yaml, pydantic_monty, numpy, zxingcpp, winrt.windows.media.ocr, importlib.metadata; assert importlib.metadata.version('pywebview') == '6.2.1'" >nul 2>&1
 if errorlevel 1 (
-    "%VENV_PY%" -m pip install pyinstaller customtkinter pillow pywebview==6.2.1 pyyaml
-    if errorlevel 1 goto :failed
+    echo Build environment is incomplete; recreate desktop\build\.venv and retry.
+    goto :failed
 )
 
 pushd "%SCRIPT_DIR%.."
@@ -32,7 +34,7 @@ set "BUILD_RESULT=%ERRORLEVEL%"
 popd
 if not "%BUILD_RESULT%"=="0" goto :failed
 
-echo Build complete: "%SCRIPT_DIR%dist_windows\CairnDesktop.exe"
+echo Build complete. Outputs are in "%SCRIPT_DIR%dist_windows".
 exit /b 0
 
 :failed
