@@ -1,0 +1,289 @@
+<div id="workbench-backdrop" class="hidden" onclick="toggleWorkbench(false)"></div>
+<main id="contest" class="workbench hidden">
+ <button type="button" id="workbench-close" title="收起工作台" onclick="toggleWorkbench(false)">收起 ✕</button>
+ <div class="settings-wrap">
+  <div class="columns">
+   <section class="card sidebar">
+    <div class="wb-clock-row"><span id="contest-clock" title="时间提醒"></span></div>
+    <label for="contest-session">项目</label>
+    <select id="contest-session"></select>
+    <hr>
+    <button id="contest-create"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>新建对话</button>
+    <label for="contest-picker">历史对话</label>
+    <select id="contest-picker" aria-label="切换对话"></select>
+    <hr>
+    <div id="contest-write-home"><button id="contest-write">写 WP</button></div>
+    <div id="contest-result" role="status"></div><details id="contest-path-info" hidden><summary>查看保存位置</summary><p class="path" id="contest-path"></p></details>
+    <button id="contest-folder" hidden>打开导出目录</button>
+    <details id="contest-project-options" class="meter"><summary>项目与更多操作</summary>
+    <div class="pair"><button id="contest-edit">项目信息</button><button id="contest-new">新建项目</button></div>
+    <details id="contest-naming"><summary>手动命名（可选）</summary>
+     <input id="contest-title" maxlength="160" placeholder="输入名称后按回车" aria-label="新对话名称">
+    </details>
+    <button id="contest-complete"><svg viewBox="0 0 24 24"><path d="M3 4h18v5H3zm2 5v11h14V9m-9 4h4"/></svg>归档整个项目</button>
+     <div class="wp-title">模板与导入导出</div>
+     <div class="pair"><button id="contest-wp" title="导出当前对话的 Word 和 Markdown 空白模板">本对话模板</button><button id="contest-wp-all">项目模板</button></div>
+     <button id="contest-load-runs">导入旧版 JSON</button>
+     <input hidden type="file" id="contest-runs-json" accept=".json" multiple>
+     <div class="pair"><button id="contest-export">对话日志</button><button id="contest-all">项目日志</button>
+     </div>
+     <div class="wp-title">交接材料 <span id="contest-agent-format">Markdown</span></div>
+     <label class="package"><input type="checkbox" id="contest-zip">生成 ZIP 交接包</label>
+     <div id="contest-archive-options" hidden>
+      <label class="package"><input type="checkbox" id="contest-originals">包含原始附件</label>
+      <label class="package"><input type="checkbox" id="contest-proofs">包含操作及核验截图</label>
+     </div>
+     <div class="pair"><button id="contest-agent">当前对话材料</button><button id="contest-agent-all">全部材料</button></div>
+    </details>
+    <details class="meter">
+     <summary>用量与估算费用</summary>
+     <span id="contest-count"></span><div id="contest-meter"></div>
+     <details><summary>计价说明</summary><p class="tip">按每百万 Token 人民币空闲价，缓存命中 / 未命中 / 输出依次为 Flash 0.02 / 1 / 4，Pro 0.15 / 4.5 / 13.5。北京时间周一至周五 9–12、14–18 时按双倍估算，未自动识别法定节假日。缺少缓存信息时按未命中估算，以账单为准。</p></details>
+    </details>
+   </section>
+   <section class="card notebook">
+    <div class="studio-head">
+     <div class="switcher"><button id="contest-talk" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M4 4h16v13H9l-5 4zM8 9h8m-8 4h4"/></svg>对话</button>
+      <button id="contest-python" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></svg>Python</button></div>
+     <h2 id="contest-heading">新对话</h2><button id="contest-setup" hidden onclick="show('settings',true); document.getElementById('key').focus()">配置模型</button>
+    </div>
+    <div id="contest-editor" hidden>
+     <div class="pybar">
+      <select id="contest-versions" aria-label="运行版本"></select>
+      <button id="contest-source-open">打开 .py</button><input type="file" hidden id="contest-source-file" accept=".py">
+      <button id="contest-execute" class="primary" title="Ctrl + Enter"><svg viewBox="0 0 24 24"><path d="M6 4v16l14-8z"/></svg>运行</button>
+      <button id="contest-run-wp" hidden>引用到 WP</button><button id="contest-code-shot" hidden>截图入 WP</button><button id="contest-stop" hidden>停止</button>
+     </div>
+     <div class="source-area"><pre id="contest-lines" aria-hidden="true"></pre><textarea id="contest-code" wrap="off" spellcheck="false" aria-label="Python 代码" placeholder="输入 Python 代码" maxlength="100000"></textarea></div>
+     <div class="pybar inputs">
+      <select id="contest-infile" title="附件副本位于工作目录，文件名作为最后一个参数" aria-label="输入附件"></select>
+      <button id="contest-addfile"><svg viewBox="0 0 24 24"><path d="m9 12 6-6a3 3 0 0 1 4 4l-9 9a5 5 0 0 1-7-7l10-10M7 15l9-9"/></svg>添加附件</button>
+      <input hidden type="file" id="contest-data-file">
+      <button id="contest-input-toggle" aria-expanded="false">输入与参数</button>
+     </div>
+     <div class="pair" id="contest-inputs" hidden>
+      <textarea id="contest-stdin" rows="3" aria-label="标准输入" placeholder="标准输入 · stdin" maxlength="100000"></textarea>
+      <textarea id="contest-args" rows="3" aria-label="参数" placeholder="参数 · 每行一个，附件名自动追加在最后" maxlength="8192"></textarea>
+     </div>
+     <div class="pybar outputs"><button id="contest-stdout" aria-pressed="true">输出</button><button id="contest-stderr">错误</button><button id="contest-dependencies">依赖</button><span id="contest-outcome" role="status"></span></div>
+     <pre id="contest-console" tabindex="0"></pre>
+    </div>
+    <dialog id="contest-trust" class="workdialog">
+     <h2>在本机运行 Python？</h2><p>脚本具有当前用户的文件和网络权限。请只运行你确认可信的代码。</p>
+     <form method="dialog" class="actions"><button value="cancel" autofocus>取消</button><button class="primary" value="yes">确认运行</button></form>
+    </dialog>
+    <div id="contest-talk-pane">
+
+    <div id="contest-feed">
+     <div id="contest-analysis" hidden>
+      <div id="contest-question"></div>
+      <div id="contest-public-text"></div>
+      <div id="contest-environments" class="analysis-buttons" hidden></div>
+      <div id="contest-progress" role="status"></div>
+      <div class="analysis-buttons">
+       <button id="contest-abort" hidden>停止</button>
+      </div>
+      <article id="contest-report"></article>
+      <div class="analysis-buttons" id="contest-answer-actions" hidden>
+       <button id="contest-quick-wp" class="primary" title="导出已保存的 WP，未编辑时按本次结果整理">导出 WP</button>
+      </div>
+      <div id="contest-wp-done" hidden role="status"><span></span><button id="contest-open-quick">打开文件夹</button></div>
+     </div>
+     <div id="contest-events" tabindex="0" aria-label="主题记录"></div>
+    </div>
+    <div class="workbar">
+     <button id="contest-verdict">记录核验情况</button>
+     <button id="contest-files">查看附件</button>
+     <button id="contest-more" aria-expanded="false" aria-controls="contest-tools">更多操作</button>
+     <span class="tip" id="contest-model"></span>
+    </div>
+    <div id="contest-tools" class="workbar" hidden>
+     <button id="contest-statement">原始描述</button>
+     <button id="contest-snap" hidden>截取全屏到 WP</button>
+     <button id="contest-manual">记录操作与截图</button>
+     <button id="contest-step">补录代码与输出</button>
+     <button id="contest-input-folder" hidden>打开附件目录</button>
+    </div>
+    <div id="contest-pending" hidden><span></span><button id="contest-detach">取消附图</button></div>
+    <div class="composer">
+     <div id="contest-sources" class="analysis-buttons" hidden></div>
+     <div id="contest-chosen"></div>
+     <textarea id="contest-text" rows="1" maxlength="320000" aria-label="对话输入" placeholder="输入消息，或粘贴、拖入文件…"></textarea>
+     <div class="line options">
+      <button id="contest-select-data" aria-label="添加附件" title="任意格式，最多 4 个，每个 12 MiB 以内"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16M12 4v16"/></svg></button>
+      <input type="file" multiple hidden id="contest-data">
+      <label for="contest-thinking"><input type="checkbox" role="switch" id="contest-thinking" checked>深度思考</label>
+      <label id="contest-screen-option" hidden title="在输入、运行输出和结果出现时截取整个主屏，包含可见的任务栏和通知。仅保存在本机，自动加入 WP。"><input id="contest-screen" type="checkbox">全屏截图<span>入 WP</span></label>
+      <span id="contest-draft" role="status"></span>
+      <button id="contest-note" title="只保存在本机，不发送给模型">存为笔记</button>
+      <button class="primary" id="contest-chat" aria-label="发送" title="发送 (Ctrl + Enter)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
+     </div>
+    </div>
+    <div id="contest-hint" class="tip"></div>
+    </div>
+    <div id="contest-missed" hidden role="status"><span></span><button id="contest-retry-shot">补截当前画面</button></div>
+    <div id="contest-status" role="status"></div>
+   </section>
+  </div>
+ </div>
+ <dialog id="contest-directory" class="workdialog" aria-label="选择文件">
+  <header><h2>选择附件</h2><button id="contest-directory-close">取消</button></header>
+  <div id="contest-directory-path" class="path"></div>
+  <div id="contest-directory-files"></div>
+  <footer><span id="contest-directory-info"></span><button class="primary" id="contest-directory-add">添加所选文件</button></footer>
+ </dialog>
+ <dialog id="contest-evidence" class="workdialog">
+  <header><h2 id="contest-evidence-heading">原始描述</h2><button id="contest-evidence-close">取消</button></header>
+  <details id="contest-history-panel" hidden><summary>查看历史记录</summary><div id="contest-saved-evidence"></div></details>
+  <form id="contest-evidence-form">
+   <div id="contest-statement-fields">
+    <label>任务来源（选填）<input id="contest-source" maxlength="2048" placeholder="链接或出处"></label>
+    <label>原始描述<textarea id="contest-statement-body" rows="11" maxlength="320000" placeholder="粘贴完整内容…"></textarea></label>
+    <p class="tip">仅保存在本机。修改会保留历史版本，导出会包含所有版本。</p>
+   </div>
+   <label id="contest-link-run">关联的运行版本<select id="contest-run"></select></label>
+   <div id="contest-manual-fields" hidden>
+    <label>人工操作<textarea id="contest-operation" rows="3" maxlength="100000" placeholder="如查看 V3 的第 255 至 267 行，按空白列分组"></textarea></label>
+    <label>结果或转录内容（选填）<textarea id="contest-transcript" rows="2" maxlength="100000"></textarea></label>
+    <p class="tip">保存为独立事件，不改变脚本版本号，也不会发送给模型。</p>
+   </div>
+   <div id="contest-verdict-fields" hidden>
+    <div class="pair"><label>核验状态<select id="contest-verdict-state">
+     <option>未提交</option><option>仅本地核验</option><option>等待核验</option>
+     <option>通过</option><option>未通过</option><option>其他</option>
+    </select></label>
+    <label>截图来源<select id="contest-kind"><option>未标注</option><option>提交即时截图</option><option>事后补拍</option><option>平台提交历史</option></select></label></div>
+    
+    <button type="button" id="contest-use-answer" hidden>使用当前结果</button>
+    <label>提交内容<input id="contest-answer" maxlength="100000" placeholder="实际提交的结果（选填）"></label>
+    <label>核验反馈<textarea id="contest-feedback" rows="2" maxlength="100000" placeholder="记录平台原文或本地核验依据"></textarea></label>
+    <details id="contest-verdict-extra"><summary>网址、提交时间与回执（选填）</summary>
+    <label>核验网址<input id="contest-url" maxlength="2048" placeholder="https://"></label>
+    <div class="pair"><button type="button" id="contest-now">记录本机点击时间</button>
+    <label>提交时间来源<select id="contest-time-origin"><option>未标注</option><option>本机点击</option><option>平台显示</option><option>手动估计</option></select></label></div>
+    <label>提交时间（北京时间，选填）<input id="contest-submitted" type="datetime-local" step="1"></label>
+    <details id="contest-server"><summary>平台原始时间及回执编号（如有）</summary>
+    <div class="pair"><label>时间原文及时区<input id="contest-platform" maxlength="256"></label>
+    <label>回执编号<input id="contest-receipt-id" maxlength="256"></label></div></details>
+    <div class="pair"><label>导入回执 JSON（选填）<input type="file" id="contest-receipt-file" accept=".json"></label><label>粘贴核验回执（选填）<input id="contest-receipt" placeholder="在这里粘贴回执 JSON 或截图，核对预览后保存"></label></div>
+    </details>
+   </div>
+   <div id="contest-photo">
+    <div class="line">
+     <button type="button" id="contest-paste-proof" title="也可在窗口内直接按 Ctrl+V">粘贴截图</button>
+     <button type="button" id="contest-pick-proof">选择文件</button>
+     <span class="tip">Ctrl+V · 最大 12 MiB</span>
+     <input hidden id="contest-proof-input" type="file" accept="image/jpeg,image/png,image/webp,image/gif">
+    </div>
+    <div id="contest-photo-status" class="tip" role="status"></div>
+    <button type="button" id="contest-unproof" hidden>移除截图</button>
+    <img id="contest-proof-preview" alt="核验截图预览" hidden>
+    <p class="tip">仅保存到本机，不会向平台提交。</p>
+   </div>
+   <p id="contest-evidence-error" role="alert" class="warning"></p>
+   <div class="actions"><button class="primary" id="contest-evidence-save">保存任务描述</button>
+    <button type="button" id="contest-solve-pasted" hidden>保存题面并自动分析</button>
+    <button type="button" id="contest-prompt" hidden>保存并插入提问</button>
+   </div>
+  </form>
+ </dialog>
+ <dialog id="contest-proof-view" class="workdialog">
+  <header><h2>记录截图</h2><button id="contest-proof-close">关闭</button></header>
+  <img id="contest-proof" alt="核验截图">
+ </dialog>
+ <dialog id="contest-library" class="workdialog">
+  <header><h2>对话附件</h2><button id="contest-close-files">关闭</button></header>
+  <div class="line">
+   <select id="contest-file-list" aria-label="已导入的附件"></select>
+   <button id="contest-browse">导入文件</button>
+   <input type="file" id="contest-file-input" multiple hidden>
+  </div>
+  <p class="tip">每个文件最大 12 MiB，导入仅保存在本机。插入后可在输入框核对内容，点击发送才会交给 AI。</p>
+  <div class="path" id="contest-meta"></div>
+  <img id="contest-image" alt="附件预览" hidden>
+  <textarea id="contest-preview" aria-label="文本预览" readonly hidden></textarea>
+  <details id="contest-hex-wrap"><summary>文件头 · 前 256 字节</summary><pre id="contest-hex"></pre></details>
+  <p role="alert" class="warning" id="contest-file-error"></p>
+  <div class="actions">
+   <button class="primary" id="contest-insert">插入选区或全文</button>
+   <button class="primary" id="contest-attach">附上原图</button>
+   <button id="contest-insert-hex">插入文件头</button>
+  </div>
+ </dialog>
+ <dialog id="contest-log" class="workdialog">
+  <header><h2>补录代码与输出</h2><button id="contest-close-log">返回</button></header>
+  <p class="tip">仅记录你手动完成的内容。不会运行代码或发送给模型，导出时包含在本地操作笔记中。</p>
+  <div class="line"><select id="contest-history"></select><button id="contest-reuse">沿用代码</button>
+   <button id="contest-append">追加运行记录</button><input hidden id="contest-append-file" type="file" accept=".json"></div>
+  <form id="contest-step-form">
+   <label>操作说明<input name="operation" maxlength="100000" placeholder="例如，核对样例结果"></label>
+   <label>输入数据<textarea name="input" rows="3" maxlength="100000"></textarea></label>
+   <label>代码或命令<textarea name="code" rows="4" maxlength="100000" spellcheck="false"></textarea></label>
+   <details><summary>运行命令、执行状态与原始输出</summary>
+    <label>运行命令<input name="command" maxlength="100000"></label>
+    <label>执行时间<input name="executed" maxlength="100000"></label>
+    <label>执行状态<input name="status" maxlength="100000" placeholder="成功 / 失败及退出码"></label>
+    <label>Python 依赖版本<textarea name="dependencies" maxlength="100000" placeholder="包名及版本"></textarea></label>
+    <label>标准输出<textarea name="stdout" maxlength="100000"></textarea></label>
+    <label>错误输出<textarea name="stderr" maxlength="100000"></textarea></label></details>
+   <label>结果与核验<textarea name="result" rows="3" maxlength="100000"></textarea></label>
+   <div class="actions"><button class="primary" id="contest-save-step">保存为新版本</button>
+    <button type="button" id="contest-clear-step">清空草稿</button>
+    <span id="contest-step-state" role="status"></span>
+   </div>
+  </form>
+ </dialog>
+ <dialog id="contest-quote-dialog" class="workdialog" aria-labelledby="contest-quote-title">
+  <header><h2 id="contest-quote-title">引用对话</h2><button id="contest-quote-cancel">取消</button></header>
+  <label>选择记录<select id="contest-quote-list"></select></label>
+  <label>可先修改文字，原记录会保留<textarea id="contest-quote-text" rows="9"></textarea></label>
+  <footer><span id="contest-quote-tip" role="status"></span><button class="primary" id="contest-quote-add">插入正文</button></footer>
+ </dialog>
+ <dialog id="contest-zoom" class="workdialog" aria-label="选择局部放大区域">
+   <header>拖动框选要放大的内容，原图会保留<button id="contest-zoom-cancel">取消</button></header>
+   <canvas id="contest-zoom-view"></canvas>
+   <footer><button id="contest-zoom-remove">移除局部图</button><button class="primary" id="contest-zoom-ok">添加局部图</button></footer>
+ </dialog>
+ <dialog id="contest-writer" class="workdialog" aria-labelledby="contest-writer-name">
+  <header><h2 id="contest-writer-name">编辑 WP</h2><button id="contest-writer-close">返回对话</button></header>
+  <div class="report-grid">
+   <div class="report-edit">
+    <div id="contest-sections"></div>
+    <div class="report-tools"><label for="contest-body" id="contest-section-label"></label>
+     <button id="contest-quote">引用对话</button></div>
+    <textarea id="contest-body" maxlength="50000" spellcheck="false"></textarea>
+    <details id="contest-photos"><summary>报告截图 <span id="contest-photo-count"></span> · Ctrl+V 粘贴并保存到对话</summary><div id="contest-photo-list"></div></details>
+   </div>
+   <section class="report-preview"><strong>实时预览</strong><article id="contest-live"></article></section>
+  </div>
+  <footer><span id="contest-save-state" role="status"></span>
+   <button id="contest-show-report" hidden>打开导出目录</button>
+   <button id="contest-export-report" class="primary">导出 Word 和 Markdown</button>
+  </footer>
+ </dialog>
+ <dialog id="contest-dialog">
+  <form id="contest-form">
+   <h2 id="contest-caption">项目信息</h2>
+   <label>项目名称<input name="name" required maxlength="160"></label>
+   <details id="contest-profile"><summary>署名信息（选填）</summary>
+   <label>团队名称<input name="team" maxlength="100"></label>
+   <div class="pair">
+    <label>姓名<input name="player" maxlength="100"></label>
+    <label>编号<input name="student_id" maxlength="100"></label>
+   </div>
+   </details>
+   <details id="contest-dates"><summary>时间提醒（选填）</summary>
+   <label>开始时间（北京时间）<input type="datetime-local" name="start"></label>
+   <label>结束时间（北京时间）<input type="datetime-local" name="end"></label>
+   <label>材料截止（选填，北京时间）<input type="datetime-local" name="deadline"></label>
+   </details>
+   <p class="tip">只填名称即可。署名信息会随报告导出。</p>
+   <p role="alert" id="contest-error"></p>
+   <div class="actions">
+    <button class="primary" id="contest-save">保存</button>
+    <button type="button" id="contest-cancel">取消</button>
+   </div>
+  </form>
+ </dialog>
+</main>
+
