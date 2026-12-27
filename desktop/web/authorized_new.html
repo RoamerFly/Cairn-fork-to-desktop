@@ -1,0 +1,23 @@
+      <div class="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-[11px] text-slate-500 font-medium">本机授权文件目录（只读，可选）</span>
+          <span class="flex items-center gap-2">
+            <button type="button" x-show="hasLastAuthorized" @click="reuseLastAuthorized()" class="text-[11px] text-slate-500 hover:text-slate-700 font-medium">沿用上次</button>
+            <button type="button" @click="pickAuthorizedFolder('new')" class="text-[11px] text-brand-600 hover:text-brand-700 font-medium">+ 选择目录</button>
+          </span>
+        </div>
+        <template x-for="(dir, idx) in newAuthorized" :key="dir">
+          <div class="rounded-lg bg-white border border-slate-200 px-2 py-1.5 text-xs text-slate-600 space-y-1">
+            <div class="flex items-center gap-2">
+              <span class="flex-1 truncate" x-text="dir" :title="dir"></span>
+              <button type="button" @click="removeAuthorized('new', idx)" class="text-slate-300 hover:text-rose-500 px-1" title="移除">&times;</button>
+            </div>
+            <p x-show="authorizedWarning(dir)" class="text-[11px] text-amber-700 leading-relaxed" x-text="authorizedWarning(dir)"></p>
+          </div>
+        </template>
+        <div class="flex gap-2">
+          <input x-model="newAuthorizedDraft" @keydown.enter.prevent="addAuthorizedDraft('new')" placeholder="或粘贴文件夹完整路径后回车" class="flex-1 px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-brand-100">
+          <button type="button" @click="addAuthorizedDraft('new')" class="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-600 hover:bg-slate-50">添加</button>
+        </div>
+        <p class="text-[11px] text-slate-400 leading-relaxed">Agent 以只读方式读取这些目录，挂载在容器 /home/kali/authorized/ 下，不复制、不改写原文件。</p>
+      </div>

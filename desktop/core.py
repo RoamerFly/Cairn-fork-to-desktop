@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -25,6 +26,15 @@ CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 def bundled_payload() -> Path:
     base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent / "build"))
     return base / "cairn-runtime.zip"
+
+
+def app_version() -> str:
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+    try:
+        text = (base / "version.txt").read_text(encoding="utf-8").strip()
+    except OSError:
+        return "0.0.0"
+    return text if re.fullmatch(r"\d+\.\d+\.\d+", text) else "0.0.0"
 
 
 def storage_root() -> Path:
@@ -137,9 +147,42 @@ def load_saved_settings(path: Path) -> tuple[str, str]:
     return key, model
 
 
+def find_docker_desktop() -> Path | None:
+    """Find the installed desktop app, including custom Windows install locations."""
+    candidates = []
+    if sys.platform == "win32":
+        import winreg
+        key = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Docker Desktop"
+        for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+            try:
+                with winreg.OpenKey(hive, key) as entry:
+                    folder, _ = winreg.QueryValueEx(entry, "InstallLocation")
+                if isinstance(folder, str):
+                    candidates.append(Path(folder.strip().strip('"')) / "Docker Desktop.exe")
+            except (OSError, ValueError):
+                continue
+    roots = [os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)"),
+             os.environ.get("LOCALAPPDATA")]
+    candidates.extend(Path(root) / "Docker" / "Docker" / "Docker Desktop.exe"
+                      for root in roots[:2] if root)
+    if roots[2]:
+        candidates.append(Path(roots[2]) / "Programs" / "Docker" / "Docker" / "Docker Desktop.exe")
+    cli = shutil.which("docker")
+    if cli:
+        candidates.append(Path(cli).resolve().parent.parent.parent / "Docker Desktop.exe")
+    return next((path for path in candidates if path.is_absolute() and path.is_file()), None)
+
+
+def docker_desktop_diagnostic() -> str:
+    """Report installation evidence without treating it as engine readiness."""
+    if find_docker_desktop():
+        return "已找到 Docker Desktop，但 Linux 引擎尚未就绪。"
+    return "未找到 Docker Desktop 安装文件；请检查安装位置或重新安装。"
+
+
 def docker_available() -> tuple[bool, str]:
     if not shutil.which("docker"):
-        return False, "未安装 Docker CLI"
+        return False, "当前环境找不到 Docker CLI"
     try:
         result = subprocess.run(
             ["docker", "version", "--format", "{{.Server.Version}}"],
@@ -153,7 +196,7 @@ def docker_available() -> tuple[bool, str]:
     except (OSError, subprocess.TimeoutExpired):
         return False, "Linux 引擎不可用"
     if result.returncode != 0 or not result.stdout.strip():
-        return False, "Linux 引擎未启动"
+        return False, "无法连接 Docker 引擎"
     return True, f"已就绪 · {result.stdout.strip()}"
 
 

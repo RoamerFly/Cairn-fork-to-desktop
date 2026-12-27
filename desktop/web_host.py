@@ -2,8 +2,11 @@
 
 import json
 import mimetypes
+import re
+import os
 import secrets
 import sqlite3
+import subprocess
 import threading
 import urllib.error
 import urllib.request
@@ -14,9 +17,14 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 import yaml
 
-from core import SERVER_URL, data_root, output_root, runtime_root
+from core import CREATE_NO_WINDOW, SERVER_URL, app_version, data_root, output_root, runtime_root
+from contest import ContestNotebook
 from findings import generate_finding, read_finding
 from graph_data import read_projects, read_record_text, read_runs
+from graph_inject import GraphInjectionError, inject_graph
+from local_dirs import (
+    describe as describe_authorized, native_pick_folder, normalize_directories, read_authorized, write_authorized,
+)
 from web_service import DesktopService
 
 WEB = Path(__file__).resolve().parent / "web"
@@ -77,6 +85,7 @@ class DesktopHost:
         self.token = secrets.token_urlsafe(32)
         self.static = runtime_root() / "cairn" / "src" / "cairn" / "server" / "static"
         self.finding_lock = threading.Lock()
+        self.contest = ContestNotebook()
         owner = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -109,34 +118,101 @@ class DesktopHost:
                     parsed = urlsplit(self.path)
                     path = unquote(parsed.path)
                     length = int(self.headers.get("Content-Length", 0))
-                    if length > 1_000_000 or length < 0:
+                    limit = 17_000_000 if path == "/desktop/contest" else 1_000_000
+                    if length > limit or length < 0:
                         return self.reply(413, {"detail": "Request too large"})
                     body = self.rfile.read(length) if length else b""
                     if path == "/" and self.command == "GET":
-                        page = (WEB / "shell.html").read_text(encoding="utf-8").replace("__TOKEN__", owner.token)
+                        page = (WEB / "shell.html").read_text(encoding="utf-8")
+                        page = page.replace("__TOKEN__", owner.token).replace("__VERSION__", app_version())
+                        page = page.replace("<!-- contest notebook -->", (WEB / "contest.html").read_text(encoding="utf-8"))
                         return self.reply(200, page, "text/html; charset=utf-8")
+                    if path == "/desktop/pick-folder" and self.command == "POST":
+                        if self.headers.get("Origin") != owner.url:
+                            return self.reply(403, {"detail": "Invalid origin"})
+                        payload = json.loads(body or b"{}")
+                        initial = payload.get("initial") if isinstance(payload, dict) else ""
+                        initial = initial if isinstance(initial, str) and len(initial) <= 400 else ""
+                        picker = owner.pick_folder or native_pick_folder
+                        return self.reply(200, {"path": picker(initial)})
+                    segments = path.strip("/").split("/")
+                    if (len(segments) == 4 and segments[:2] == ["desktop", "projects"]
+                            and segments[3] == "authorized"):
+                        pid = segments[2]
+                        if self.command == "GET":
+                            owner.detail(pid)
+                            return self.reply(200, describe_authorized(pid))
+                        if self.command == "POST":
+                            if self.headers.get("Origin") != owner.url:
+                                return self.reply(403, {"detail": "Invalid origin"})
+                            detail = owner.detail(pid)
+                            payload = json.loads(body or b"{}")
+                            directories = payload.get("directories") if isinstance(payload, dict) else None
+                            write_authorized(pid, directories)
+                            result = describe_authorized(pid)
+                            if isinstance(payload, dict) and payload.get("apply") is True:
+                                busy = owner.active_work(detail)
+                                if busy:
+                                    result.update(applied=False, apply_message="已保存。" + busy)
+                                else:
+                                    reset = owner.reset_worker(pid)
+                                    result.update(applied=bool(reset.get("removed")),
+                                                  apply_message="已保存。" + str(reset.get("message", "")))
+                            return self.reply(200, result)
+                        return self.reply(405, {"detail": "不支持的方法"})
+                    if (len(segments) == 4 and segments[:2] == ["desktop", "projects"]
+                            and segments[3] == "reset-worker" and self.command == "POST"):
+                        if self.headers.get("Origin") != owner.url:
+                            return self.reply(403, {"detail": "Invalid origin"})
+                        pid = segments[2]
+                        busy = owner.active_work(owner.detail(pid))
+                        if busy:
+                            return self.reply(409, {"detail": busy})
+                        missing = [item for item in read_authorized(pid) if not Path(item).is_dir()]
+                        if missing:
+                            return self.reply(400, {"detail": "授权目录已不存在或被移动，请先在列表中移除后再重置："
+                                                              + "；".join(missing)})
+                        return self.reply(200, owner.reset_worker(pid))
+                    if path == "/desktop/contest" and self.command == "POST":
+                        payload = json.loads(body)
+                        if payload.get("action") in ("python_run", "python_stop", "analyze", "open_inputs", "local_path", "local_file", "open_page") and self.headers.get("Origin") != owner.url:
+                            return self.reply(403, {"detail": "Invalid origin"})
+                        if payload.get("action") in ("local_path", "local_file", "open_page"):
+                            from input_sources import local_input, web_url
+                            action = payload["action"]
+                            value = payload.get("value")
+                            if action in ("local_path", "local_file"):
+                                return self.reply(200, local_input(value, action == "local_file"))
+                            web_url(value)
+                            os.startfile("microsoft-edge:" + value)
+                            return self.reply(200, {})
+                        if payload.get("action") == "open_inputs":
+                            result=owner.contest.handle({**payload, "action":"input_directory"}, "", "")
+                            os.startfile(result["path"])
+                            return self.reply(200, {})
+                        if payload.get("action") == "open_wp":
+                            name = payload.get("folder")
+                            root = (output_root() / "WP").resolve()
+                            if not isinstance(name, str) or not re.fullmatch(r"WP-[^/\\:]*-[0-9a-f]{10}", name):
+                                raise ValueError("无效的 WP 目录")
+                            folder = (root / name).resolve()
+                            if folder.parent != root or not folder.is_dir():
+                                raise ValueError("找不到该 WP 目录")
+                            os.startfile(str(folder))
+                            return self.reply(200, {})
+                        if payload.get("action") in ("open_exports", "open_agent"):
+                            folder = output_root() / ("Agent资料" if payload["action"] == "open_agent" else "工作记录")
+                            if folder.is_dir():
+                                os.startfile(str(folder))
+                            return self.reply(200, {})
+                        key = owner.service.key if payload.get("action") in ("chat", "analyze") else ""
+                        return self.reply(200, owner.contest.handle(payload, key, owner.service.model))
                     if path == "/graph" and self.command == "GET":
                         page = (owner.static / "index.html").read_text(encoding="utf-8")
-                        required = ('<!-- Detail -->', '</body>',
-                                    '<p class="text-sm text-slate-700 leading-relaxed whitespace-pre-wrap break-words" x-text="selectedFactRecord().description"></p>',
-                                    '<p class="text-sm text-slate-700 leading-relaxed whitespace-pre-wrap break-words" x-text="fact.description"></p>')
-                        missing = [marker for marker in required if marker not in page]
-                        if missing:
-                            return self.reply(500, {"detail": "内置图界面版本与桌面扩展不兼容；请重新构建程序。"})
-                        page = page.replace('<html lang="en">', '<html lang="zh-CN">')
-                        page = page.replace('x-text="project.project.status"', 'x-text="({active:\'运行中\',stopped:\'已停止\',completed:\'已完成\'})[project.project.status]"')
-                        page = page.replace('${project.facts.length} facts', '${project.facts.length} 个事实')
-                        page = page.replace('${project.intents.length} intents', '${project.intents.length} 个行动')
-                        page = page.replace("'Stopping...' : 'Stop Active'", "'正在停止…' : '停止运行中的任务'")
-                        page = page.replace('>Log</button>', '>Log</button><button @click="sideTab = \'records\'; loadDesktopRecords()" class="flex-1 px-3 py-2.5 text-xs font-medium transition" :class="sideTab === \'records\' ? \'text-brand-600 border-b-2 border-brand-500\' : \'text-slate-400\'">执行记录</button>')
-                        page = page.replace('<!-- Detail -->', (WEB / "records.html").read_text(encoding="utf-8") + '<!-- Detail -->')
-                        raw_fact = '<p class="text-sm text-slate-700 leading-relaxed whitespace-pre-wrap break-words" x-text="selectedFactRecord().description"></p>'
-                        page = page.replace(raw_fact, (WEB / "finding.html").read_text(encoding="utf-8"), 1)
-                        multi_fact = '<p class="text-sm text-slate-700 leading-relaxed whitespace-pre-wrap break-words" x-text="fact.description"></p>'
-                        page = page.replace(multi_fact, '<button type="button" @click="openDesktopOriginalFact(fact)" class="text-xs text-brand-700">查看原始事实 ↗</button>')
-                        page = page.replace('</body>', (WEB / "finding_result_modal.html").read_text(encoding="utf-8") +
-                            (WEB / "original_fact_modal.html").read_text(encoding="utf-8") +
-                            f'<script>window.DESKTOP_TOKEN={json.dumps(owner.token)}</script><script src="/desktop-assets/graph.js"></script></body>')
+                        try:
+                            page = inject_graph(page, token=owner.token, web=WEB)
+                        except GraphInjectionError as exc:
+                            return self.reply(500, {"detail": str(exc)})
                         return self.reply(200, page, "text/html; charset=utf-8")
                     if path.startswith(("/static/", "/desktop-assets/", "/desktop-icons/")):
                         base = owner.static if path.startswith("/static/") else ASSETS if path.startswith("/desktop-icons/") else WEB
@@ -170,6 +246,38 @@ class DesktopHost:
                     if path == "/desktop/action" and self.command == "POST":
                         request = json.loads(body)
                         return self.reply(200, owner.service.action(request.pop("action"), request))
+                    if path == "/projects" and self.command == "POST":
+                        payload = json.loads(body or b"{}")
+                        if not isinstance(payload, dict):
+                            return self.reply(400, {"detail": "请求格式无效"})
+                        directories = payload.pop("authorized_dirs", None)
+                        single = payload.pop("authorized_dir", None)
+                        if directories is None and single:
+                            directories = [single]
+                        cleaned = normalize_directories(directories or [])
+                        forwarded = urllib.request.Request(SERVER_URL + self.path, method="POST",
+                            data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"})
+                        try:
+                            with urllib.request.urlopen(forwarded, timeout=15) as response:
+                                status, raw, content_type = (response.status, response.read(),
+                                                            response.headers.get("Content-Type", "application/json"))
+                        except urllib.error.HTTPError as exc:
+                            return self.reply(exc.code, exc.read())
+                        except urllib.error.URLError:
+                            return self.reply(503, {"detail": "Cairn 服务未启动。历史记录可查看；请点击顶栏状态按钮，在“运行环境”中启动服务后重试。"})
+                        if cleaned:
+                            try:
+                                created = json.loads(raw)
+                                write_authorized(created["project"]["id"], cleaned)
+                            except (KeyError, TypeError, ValueError, OSError):
+                                pass
+                        try:
+                            created_id = json.loads(raw)["project"]["id"]
+                        except (KeyError, TypeError, ValueError):
+                            created_id = ""
+                        if isinstance(created_id, str) and created_id:
+                            owner.clear_stale_worker(created_id)
+                        return self.reply(status, raw, content_type)
                     parts = path.strip("/").split("/")
                     if len(parts) == 5 and parts[:2] == ["desktop", "projects"] and parts[3] == "findings":
                         detail = owner.detail(parts[2])
@@ -233,11 +341,15 @@ class DesktopHost:
                     except urllib.error.HTTPError as exc:
                         return self.reply(exc.code, exc.read())
                     except urllib.error.URLError:
-                        return self.reply(503, {"detail": "Cairn 服务未启动。历史记录可查看；请在控制中心启动服务后操作。"})
+                        return self.reply(503, {"detail": "Cairn 服务未启动。历史记录可查看；请点击顶栏状态按钮，在“运行环境”中启动服务后重试。"})
                 except KeyError:
                     self.reply(404, {"detail": "记录不存在"})
+                except json.JSONDecodeError:
+                    self.reply(400, {"detail": "请求内容不是有效的 JSON"})
                 except (ValueError, OSError, sqlite3.Error) as exc:
                     self.reply(400, {"detail": str(exc)})
+                except Exception as exc:  # keep API errors predictable for the desktop UI
+                    self.reply(500, {"detail": f"桌面服务内部错误：{exc}"})
 
             do_GET = dispatch
             do_POST = dispatch
@@ -250,15 +362,106 @@ class DesktopHost:
         self.exit_application = None
         self.force_exit_application = None
         self.dismiss_close_dialog = None
+        self.pick_folder = None
 
     def start(self):
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
 
     def close(self):
+        with self.contest.guard:
+            for job in self.contest.python_jobs.values():
+                job.set()
         self.server.shutdown()
         self.server.server_close()
         self.thread.join(timeout=5)
+
+    @staticmethod
+    def active_work(detail):
+        """Explain why a worker cannot be replaced while a stage is running."""
+        project = detail.get("project") or {}
+        if project.get("reason"):
+            return "该任务正在运行推理阶段，请等待阶段结束后再重置 Worker 容器。"
+        for intent in detail.get("intents") or []:
+            if intent.get("worker") and not intent.get("to"):
+                return "该任务正在运行行动阶段，请等待阶段结束后再重置 Worker 容器。"
+        return ""
+
+    @staticmethod
+    def reset_worker(project_id):
+        """Remove only this project's worker container so new mounts apply.
+
+        Some Docker CLIs (e.g. 29.x on Docker Desktop) exit 0 with empty output
+        for ``docker rm -f`` on a missing container, so existence is checked
+        explicitly instead of trusting the removal exit code.
+        """
+        name = "cairn-dispatch-" + project_id
+        try:
+            inspect = subprocess.run(["docker", "inspect", "--format", "{{.Id}}", name],
+                                     capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                     timeout=15, creationflags=CREATE_NO_WINDOW)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return {"removed": False, "message": f"无法调用 Docker：{exc}"}
+        if inspect.returncode != 0:
+            detail = ((inspect.stderr or "") + (inspect.stdout or "")).lower()
+            if "no such" in detail:
+                return {"removed": False, "message": "当前没有该任务的 Worker 容器，下次运行时会按最新授权目录创建。"}
+            return {"removed": False, "message": "未能移除 Worker 容器，请确认 Docker 正在运行后重试。"}
+        try:
+            result = subprocess.run(["docker", "rm", "-f", name],
+                                    capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                    timeout=30, creationflags=CREATE_NO_WINDOW)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return {"removed": False, "message": f"无法调用 Docker：{exc}"}
+        if result.returncode == 0:
+            return {"removed": True, "message": "已移除该任务的 Worker 容器，下次运行时将按最新授权目录重建。"}
+        output = ((result.stderr or "") + (result.stdout or "")).lower()
+        if "no such container" in output or "no such object" in output:
+            return {"removed": False, "message": "当前没有该任务的 Worker 容器，下次运行时会按最新授权目录创建。"}
+        return {"removed": False, "message": "未能移除 Worker 容器，请确认 Docker 正在运行后重试。"}
+
+    @staticmethod
+    def clear_stale_worker(project_id):
+        """Remove a same-name worker left behind by a different data directory.
+
+        Worker containers are named cairn-dispatch-<project id>, so a fresh data
+        directory reuses ids like proj_001 while an older data directory's
+        stopped worker still holds that name. Its mounts point at another output
+        root and would block the new task, so drop only that foreign container.
+        """
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", project_id):
+            return False
+        name = "cairn-dispatch-" + project_id
+        try:
+            inspect = subprocess.run(["docker", "inspect", "--format", "{{json .Mounts}}", name],
+                                     capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                     timeout=15, creationflags=CREATE_NO_WINDOW)
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        if inspect.returncode != 0:
+            return False
+        try:
+            mounts = json.loads(inspect.stdout or "[]") or []
+        except ValueError:
+            return False
+        root = os.path.normcase(os.path.normpath(str(output_root())))
+        foreign = False
+        for mount in mounts:
+            if not isinstance(mount, dict) or mount.get("Destination") not in ("/home/kali/workspace", "/home/kali/.codex"):
+                continue
+            source = os.path.normcase(os.path.normpath(str(mount.get("Source", ""))))
+            if source == root or source.startswith(root + os.sep):
+                return False
+            foreign = True
+        if not foreign:
+            return False
+        try:
+            removed = subprocess.run(["docker", "rm", "-f", name], capture_output=True, text=True,
+                                      encoding="utf-8", errors="replace", timeout=30,
+                                      creationflags=CREATE_NO_WINDOW)
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        return removed.returncode == 0
 
     def detail(self, pid):
         details = read_projects(data_root() / "cairn" / "cairn.db", pid)

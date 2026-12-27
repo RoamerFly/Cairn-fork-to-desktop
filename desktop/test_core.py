@@ -3,10 +3,36 @@
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from zipfile import ZipFile
 
-from core import ensure_runtime
+from core import ensure_runtime, find_docker_desktop
+
+
+class DockerDesktopLocationTests(unittest.TestCase):
+    def test_custom_install_location_from_registry(self):
+        with tempfile.TemporaryDirectory() as root:
+            executable = Path(root) / "Docker Desktop.exe"
+            executable.touch()
+            registry_key = MagicMock()
+            registry_key.__enter__.return_value = registry_key
+            with patch("core.sys.platform", "win32"), \
+                 patch("winreg.OpenKey", return_value=registry_key), \
+                 patch("winreg.QueryValueEx", return_value=(root, 1)):
+                self.assertEqual(find_docker_desktop(), executable)
+
+    def test_docker_cli_sibling_fallback(self):
+        with tempfile.TemporaryDirectory() as root:
+            install = Path(root)
+            executable = install / "Docker Desktop.exe"
+            executable.touch()
+            cli = install / "resources" / "bin" / "docker.exe"
+            cli.parent.mkdir(parents=True)
+            cli.touch()
+            with patch("core.sys.platform", "win32"), \
+                 patch("winreg.OpenKey", side_effect=FileNotFoundError), \
+                 patch("core.shutil.which", return_value=str(cli)):
+                self.assertEqual(find_docker_desktop(), executable)
 
 
 class RuntimeUpdateTests(unittest.TestCase):

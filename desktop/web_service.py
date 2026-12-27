@@ -13,7 +13,8 @@ from pathlib import Path
 import yaml
 
 from core import (
-    CREATE_NO_WINDOW, SERVER_URL, WORKER_IMAGE, data_root, docker_available,
+    CREATE_NO_WINDOW, SERVER_URL, WORKER_IMAGE, data_root, docker_available, docker_desktop_diagnostic,
+    find_docker_desktop,
     load_saved_settings, make_config, output_root, runtime_root, server_available, storage_root,
 )
 from graph_data import project_folder, read_runs
@@ -72,7 +73,7 @@ class DesktopService:
         if name == "open_docker_desktop":
             desktop = self.docker_desktop_path()
             if desktop is None:
-                raise RuntimeError("未找到 Docker Desktop。请先安装，再打开其 Settings → Resources → Proxies。")
+                raise RuntimeError(docker_desktop_diagnostic())
             os.startfile(desktop)
             return {"accepted": True}
         if name in {"open_output", "open_storage", "open_project", "open_run"}:
@@ -157,12 +158,7 @@ class DesktopService:
 
     @staticmethod
     def docker_desktop_path():
-        roots = [os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)"),
-                 os.environ.get("LOCALAPPDATA")]
-        candidates = [Path(root) / "Docker" / "Docker" / "Docker Desktop.exe" for root in roots[:2] if root]
-        if roots[2]:
-            candidates.append(Path(roots[2]) / "Programs" / "Docker" / "Docker" / "Docker Desktop.exe")
-        return next((path for path in candidates if path.is_file()), None)
+        return find_docker_desktop()
 
     def ensure_docker(self):
         self.docker = docker_available()
@@ -170,7 +166,7 @@ class DesktopService:
             return
         desktop = self.docker_desktop_path()
         if desktop is None:
-            raise RuntimeError("未找到 Docker Desktop。请先安装 Docker Desktop，然后重试“构建并启动”。")
+            raise RuntimeError(f"{self.docker[1]}。{docker_desktop_diagnostic()}")
         self.log("正在启动 Docker Desktop，等待 Linux 引擎就绪…")
         os.startfile(desktop)
         deadline = time.monotonic() + 240
@@ -252,6 +248,11 @@ class DesktopService:
                 process.kill()
         else:
             process.kill()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=5)
 
     def cancel_operation(self):
         with self.lock:
@@ -280,7 +281,7 @@ class DesktopService:
                                    capture_output=True, timeout=15, creationflags=CREATE_NO_WINDOW)
         if installed.returncode:
             self.log("下载 Worker 工具镜像，安装后缓存复用。")
-            self.command(["docker", "pull", "--platform=linux/amd64", WORKER_IMAGE])
+            self.command(["docker", "pull", "--platform=linux/amd64", WORKER_IMAGE], timeout=3600)
         else:
             self.log("复用本机已安装的 Worker 镜像。")
         self.log("正在构建 Cairn 应用镜像。首次构建需从 GHCR 下载基础镜像；若下载缓慢，请在 Docker Desktop 的 Settings → Resources → Proxies 配置 Containers proxy 后重试。")

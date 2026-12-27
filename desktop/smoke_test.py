@@ -90,16 +90,22 @@ def main() -> None:
             # Require the actual WebView host window, not merely successful
             # payload extraction or a startup-error message box.
             user32 = ctypes.WinDLL("user32")
-            user32.FindWindowW.argtypes = (ctypes.c_wchar_p, ctypes.c_wchar_p)
-            user32.FindWindowW.restype = ctypes.c_void_p
+            user32.FindWindowExW.argtypes = (ctypes.c_void_p, ctypes.c_void_p,
+                                             ctypes.c_wchar_p, ctypes.c_wchar_p)
+            user32.FindWindowExW.restype = ctypes.c_void_p
             user32.GetClassNameW.argtypes = (ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_int)
             for _ in range(80):
-                window = user32.FindWindowW(None, launcher.APP_TITLE)
-                classname = ctypes.create_unicode_buffer(256)
-                if window:
+                window = None
+                while True:
+                    window = user32.FindWindowExW(None, window, None, launcher.APP_TITLE)
+                    if not window:
+                        break
+                    classname = ctypes.create_unicode_buffer(256)
                     user32.GetClassNameW(window, classname, 256)
                     if classname.value.startswith("WindowsForms"):
                         break
+                if window:
+                    break
                 time.sleep(0.25)
             else:
                 raise RuntimeError("EXE WebView2 window did not start")

@@ -41,6 +41,28 @@ def install_window_lifecycle(window, host, icon_path: Path) -> None:
     def dismiss_close_dialog():
         on_ui(lambda: setattr(window.native, "TopMost", False))
 
+    def pick_folder(initial: str = "") -> str:
+        """Run the native folder picker on the UI thread; return "" when cancelled."""
+        result = {"path": "", "error": ""}
+
+        def choose():
+            try:
+                from webview import FileDialog
+                picked = window.create_file_dialog(FileDialog.FOLDER, directory=initial or "")
+                if picked:
+                    result["path"] = str(picked[0] if isinstance(picked, (list, tuple)) else picked)
+            except Exception as exc:  # noqa: BLE001 - surface the message to the page
+                result["error"] = str(exc)
+
+        native = window.native
+        if native.InvokeRequired:
+            native.Invoke(Action(choose))
+        else:
+            choose()
+        if result["error"]:
+            raise RuntimeError("无法打开文件夹选择器：" + result["error"])
+        return result["path"]
+
     def on_ui(callback):
         native = window.native
         if native.InvokeRequired:
@@ -132,11 +154,8 @@ def install_window_lifecycle(window, host, icon_path: Path) -> None:
             return False
         preferences = read_close_preferences()
         choice = preferences.get("close_behavior", "ask")
-        if preferences.get("remember_close") and choice in {"exit", "tray"}:
-            if choice == "tray":
-                minimize_to_tray()
-            else:
-                exit_application()
+        if preferences.get("remember_close") and choice == "tray":
+            minimize_to_tray()
         else:
             raise_window()
             execute_script("window.showCloseDialog && window.showCloseDialog()")
@@ -171,7 +190,8 @@ def install_window_lifecycle(window, host, icon_path: Path) -> None:
 
         def prompt_exit(_sender=None, _event=None):
             tray.Visible = False
-            exit_application()
+            raise_window()
+            execute_script("window.showCloseDialog && window.showCloseDialog()")
 
         exit_item.Click += EventHandler(prompt_exit)
         tray.DoubleClick += EventHandler(restore_window)
@@ -194,5 +214,6 @@ def install_window_lifecycle(window, host, icon_path: Path) -> None:
     host.minimize_to_tray = minimize_to_tray
     host.restore_window = restore_window
     host.dismiss_close_dialog = dismiss_close_dialog
+    host.pick_folder = pick_folder
     host.exit_application = exit_application
     host.force_exit_application = force_exit_application

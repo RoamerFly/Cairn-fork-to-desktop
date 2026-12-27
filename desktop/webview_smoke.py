@@ -20,6 +20,7 @@ from web_main import main as run_desktop
 OUTPUT = Path(__file__).resolve().parent / "design" / "cairn-desktop-implemented.png"
 SETTINGS_OUTPUT = OUTPUT.with_name("cairn-settings-implemented.png")
 CLOSE_OUTPUT = OUTPUT.with_name("cairn-close-implemented.png")
+WORKBENCH_OUTPUT = OUTPUT.with_name("cairn-workbench-drawer.png")
 FACT_OUTPUT = OUTPUT.with_name("cairn-original-fact-implemented.png")
 FINDING_OUTPUT = OUTPUT.with_name("cairn-finding-implemented.png")
 
@@ -123,6 +124,43 @@ def main():
                 # Restore the graph defaults used by the rest of this smoke.
                 js("document.getElementById('layout').value='klay_tb'; document.getElementById('panel-width').value='390'; savePreferences(); true")
                 wait_for(f"{prefix}.layoutMode === 'klay_tb'")
+            # Workbench drawer and WP entry live inside the task graph page.
+            js("toggleWorkbench(true); true")
+            wait_for("!document.getElementById('contest').classList.contains('hidden') && document.getElementById('contest-session').options.length > 0")
+            wait_for("document.getElementById('contest-clock') !== null")
+            assert js("document.getElementById('workbench-tab').getAttribute('aria-pressed')") == 'true'
+            assert js("document.getElementById('graph').inert === true && document.getElementById('graph').getAttribute('aria-hidden') === 'true'")
+            time.sleep(0.6)
+            from System import Action
+            from System.IO import FileStream, FileMode
+            from Microsoft.Web.WebView2.Core import CoreWebView2CapturePreviewImageFormat
+            drawer_stream = FileStream(str(WORKBENCH_OUTPUT), FileMode.Create)
+            drawer_tasks = []
+            def capture_drawer():
+                drawer_tasks.append(window.native.webview.CoreWebView2.CapturePreviewAsync(
+                    CoreWebView2CapturePreviewImageFormat.Png, drawer_stream))
+            window.native.Invoke(Action(capture_drawer))
+            try:
+                assert drawer_tasks[0].Wait(10000), "Workbench capture timed out"
+            finally:
+                drawer_stream.Dispose()
+            if args.fixture:
+                js("window.cairnWorkbench('wp', {projectId:'p1', title:'任务验收', origin:'起点说明', goal:'目标说明', materials:[{kind:'fact', label:'事实 f2', text:'事实素材内容'}]}); true")
+            else:
+                js("window.cairnWorkbench('wp'); true")
+            wait_for("document.getElementById('contest-writer').open")
+            if args.fixture:
+                wait_for("document.getElementById('contest-live').textContent.includes('目标：目标说明')")
+                assert js("!document.getElementById('contest-quote').hidden")
+                js("document.getElementById('contest-writer-close').click(); true")
+                wait_for("!document.getElementById('contest-writer').open")
+                js("document.getElementById('contest-writer').close(); toggleWorkbench(false); true")
+            wait_for("document.getElementById('contest').classList.contains('hidden')")
+            assert js("document.getElementById('graph').inert === false && !document.getElementById('graph').hasAttribute('aria-hidden')")
+            js("openEnv(); true")
+            wait_for("document.getElementById('env-dialog').open")
+            js("closeEnv(); true")
+            wait_for("!document.getElementById('env-dialog').open")
             js("show('graph')")
             projects = host.summaries()
             assert projects, "No historical projects to display"
@@ -134,6 +172,29 @@ def main():
             time.sleep(1)
             assert js(f"{prefix}.layoutMode") == "klay_tb"
             if args.fixture:
+                # Authorized local directory controls are embedded in the task graph page.
+                js(f"{prefix}.showNewProject = true; true")
+                wait_for("document.getElementById('graph').contentDocument.body.innerText.includes('本机授权文件目录')")
+                js(f"{prefix}.showNewProject = false; {prefix}.sideTab = 'authorized'; {prefix}.loadAuthorizedDirs(); true")
+                wait_for(f"document.getElementById('graph').contentDocument.body.innerText.includes('尚未授权本机目录')")
+                assert js(f"typeof {prefix}.pickAuthorizedFolder") == 'function'
+                assert js(f"typeof {prefix}.createProject") == 'function'
+                assert js(f"typeof {prefix}.workbenchContext") == 'function'
+                assert js(f"typeof {prefix}.sendToWorkbench") == 'function'
+                assert js("typeof document.getElementById('graph').contentWindow.cairnGraphWorkbench") == 'function'
+                assert js(f"({prefix}.authorizedWarning('D:/') || '').includes('磁盘根目录')")
+                assert js(f"({prefix}.authorizedWarning('C:/Users/Alice/AppData/Local') || '').includes('系统或应用数据')")
+                js("toggleWorkbench(true); document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true})); true")
+                wait_for("document.getElementById('contest').classList.contains('hidden')")
+                js("toggleWorkbench(true); document.getElementById('workbench-backdrop').click(); true")
+                wait_for("document.getElementById('contest').classList.contains('hidden')")
+                ctx = js(f"(() => {{const c = {prefix}.workbenchContext(); return c ? [c.title, c.goal, c.materials.length] : null}})()")
+                assert ctx and ctx[0] == '分支任务' and ctx[1] == 'goal' and ctx[2] >= 2, ctx
+                js(f"window.cairnWorkbench('talk', {prefix}.workbenchContext(), {{insert:true}}); true")
+                wait_for("document.getElementById('contest-text').value.includes('【执行输出 explore-1】') && document.getElementById('contest-text').value.includes('synthetic process output')")
+                js("document.getElementById('contest-text').value=''; document.getElementById('contest-text').dispatchEvent(new Event('input')); toggleWorkbench(false); true")
+                wait_for("document.getElementById('contest').classList.contains('hidden')")
+                js(f"{prefix}.sideTab = 'detail'; true")
                 assert js(f"{prefix}.cy.nodes().length") == 4  # Completed intents are edges upstream.
                 assert js(f"{prefix}.cy.edges().length") == 4
                 js(f"{prefix}.cy.edges().filter(e=>e.data('intentId')==='i2').first().emit('tap'); true")
@@ -253,7 +314,7 @@ def main():
                     time.sleep(0.1)
                 assert not window.native.TopMost, "Dismissed close dialog left window topmost"
                 js("document.getElementById('close-behavior').value='tray'; saveCloseBehavior(); true")
-                wait_for("document.getElementById('close-choice').textContent.includes('已记住：最小化到系统托盘')")
+                wait_for("document.getElementById('close-choice').textContent.includes('最小化到系统托盘')")
                 js(f"{prefix}.layoutMode='dagre_lr'; {prefix}.saveDesktopPreferences(); true")
                 time.sleep(0.5)
                 assert __import__('json').loads((storage / 'data' / 'ui.json').read_text(encoding='utf-8'))['close_behavior'] == 'tray'
@@ -272,10 +333,11 @@ def main():
                 while not window.native.Visible and time.monotonic() < deadline:
                     time.sleep(0.1)
                 assert window.native.Visible, "Tray/single-instance restore failed"
-                js("document.getElementById('close-behavior').value='ask'; saveCloseBehavior(); true")
-                wait_for("document.getElementById('close-choice').textContent.includes('关闭时询问')")
+                js("document.getElementById('close-behavior').value='exit'; saveCloseBehavior(); true")
+                wait_for("document.getElementById('close-choice').textContent.includes('弹窗确认')")
                 window.native.BeginInvoke(Action(lambda: window.native.Close()))
                 wait_for("!document.getElementById('shutdown-overlay').classList.contains('hidden')")
+                assert window.native.Visible and not window.events.closed.is_set(), "Remembered exit skipped confirmation"
                 original_exit = host.exit_application
                 exit_calls = []
                 def count_exit():

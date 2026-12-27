@@ -3,6 +3,7 @@
 import json
 import os
 import shutil
+import sqlite3
 import unittest
 import urllib.error
 import urllib.request
@@ -42,13 +43,81 @@ class WebHostTests(unittest.TestCase):
         with urllib.request.urlopen(self.host.url + path) as response:
             return response.read()
 
+    def test_explicit_web_link_uses_edge(self):
+        url = "http://example.invalid:80/"
+        req = urllib.request.Request(self.host.url + "/desktop/contest",
+            data=json.dumps({"action": "open_page", "value": url}).encode(),
+            headers={"X-Cairn-Token": self.host.token, "Origin": self.host.url,
+                     "Content-Type": "application/json"})
+        with patch("web_host.os.startfile", create=True) as launch:
+            with urllib.request.urlopen(req) as response:
+                self.assertEqual(response.status, 200)
+            launch.assert_called_once_with("microsoft-edge:" + url)
+
+    def test_script_requires_local_origin_even_with_token(self):
+        for action in ("python_run", "python_stop", "analyze", "open_page", "local_path", "local_file"):
+            req = urllib.request.Request(self.host.url + "/desktop/contest",
+                                         data=json.dumps({"action": action}).encode(),
+                                         headers={"X-Cairn-Token": self.host.token, "Origin": "https://example.org"})
+            with self.assertRaises(urllib.error.HTTPError) as error:
+                urllib.request.urlopen(req)
+            self.assertEqual(error.exception.code, 403)
+
     def test_original_ui_assets_and_graph_are_embedded(self):
         shell = self.get("/").decode()
         graph = self.get("/graph").decode()
-        self.assertIn("0.9.0", shell)
+        self.assertIn("1.0.0", shell)
+        self.assertNotIn("__VERSION__", shell)
+        self.assertNotIn("__TOKEN__", shell)
+        self.assertIn('id="contest-verdict-extra"', shell)
+        self.assertIn('id="contest-use-answer"', shell)
+        self.assertIn('aria-controls="contest-tools"', shell)
+        self.assertIn('placeholder="输入消息，或粘贴、拖入文件…"', shell)
+        self.assertNotIn("输入任务、网址", shell)
+        self.assertIn('id="contest-paste-proof"', shell)
+        self.assertIn('id="contest-pick-proof"', shell)
+        self.assertNotIn("赛", shell)
+        self.assertIn('id="contest-execute"', shell)
+        self.assertNotIn('id="contest-auto"', shell)
+        self.assertNotIn('id="contest-problem"', shell)
+        self.assertEqual(shell.count('id="contest-text"'), 1)
+        self.assertIn('id="contest-feed"', shell)
+        self.assertIn('id="contest-report"', shell)
+        for ident in ("trace", "timeline", "show-code"):
+            self.assertNotIn(f'id="contest-{ident}"', shell)
+            self.assertNotIn(f"f('{ident}')", self.get("/desktop-assets/analysis.js").decode())
+        import re
+        ids = re.findall(r'\bid="(contest-[^"]+)"', shell)
+        self.assertEqual(len(set(ids)),len(ids))
+        self.assertIn("python_run", self.get("/desktop-assets/editor.js").decode())
         self.assertIn('id="settings-tab"', shell)
         self.assertIn('id="proxy-settings"', shell)
         self.assertIn('id="shutdown-overlay"', shell)
+        # Only the task graph page remains; workbench is a drawer inside it.
+        self.assertIn('id="workbench-tab"', shell)
+        self.assertIn('id="env-dialog"', shell)
+        self.assertIn('id="stage"', shell)
+        self.assertIn('id="workbench-close"', shell)
+        self.assertIn('class="workbench hidden"', shell)
+        self.assertNotIn('id="home-tab"', shell)
+        self.assertNotIn('class="workspace-nav"', shell)
+        self.assertNotIn('<main id="control"', shell)
+        self.assertIn('cairnGraphWorkbench', graph)
+        graph_script = self.get('/desktop-assets/graph.js').decode()
+        self.assertIn('workbenchContext', graph_script)
+        self.assertIn('sendToWorkbench', graph_script)
+        shell_script = self.get('/desktop-assets/shell.js').decode()
+        self.assertIn('insertContext', shell_script)
+        self.assertIn('workbench-backdrop', shell_script)
+        self.assertIn('takeContext', self.get('/desktop-assets/report.js').decode())
+        self.assertIn('/desktop-assets/shell.css', shell)
+        self.assertIn('/desktop-assets/shell.js', shell)
+        self.assertTrue(len(self.get('/desktop-assets/shell.css')) > 1000)
+        self.assertIn('写 WP', graph)
+        self.assertIn("sideTab = 'authorized'", graph)
+        self.assertIn('本机授权文件目录', graph)
+        self.assertIn('newAuthorized', graph)
+        self.assertIn('pickAuthorizedFolder', graph)
         self.assertTrue(self.get("/desktop-icons/cairn.ico").startswith(b'\x00\x00\x01\x00'))
         self.assertIn("执行记录", graph)
         self.assertIn("漏洞结果", graph)
@@ -120,6 +189,242 @@ class WebHostTests(unittest.TestCase):
         self.assertTrue(saved["remember_close"])
         self.assertEqual(saved["close_behavior"], "tray")
         self.assertEqual(saved["layout_mode"], "dagre_lr")
+
+    def test_authorized_directories_are_validated_and_stored_per_project(self):
+        folder = self.fixture.root / "授权资料"
+        folder.mkdir()
+        self.assertEqual(json.loads(self.get("/desktop/projects/p1/authorized"))["directories"], [])
+        payload = json.dumps({"directories": [str(folder)]}).encode()
+        request = urllib.request.Request(self.host.url + "/desktop/projects/p1/authorized", data=payload,
+            headers={"X-Cairn-Token": self.host.token, "Origin": self.host.url, "Content-Type": "application/json"})
+        with urllib.request.urlopen(request) as response:
+            data = json.load(response)
+        self.assertEqual(data["directories"][0]["path"], str(folder))
+        self.assertEqual(data["directories"][0]["container"], "/home/kali/authorized/1-dir")
+        saved = json.loads((self.fixture.root / "output" / "p1" / "authorized.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved["directories"], [str(folder)])
+        with self.assertRaises(urllib.error.HTTPError) as denied:
+            urllib.request.urlopen(urllib.request.Request(self.host.url + "/desktop/projects/p1/authorized",
+                data=payload, headers={"X-Cairn-Token": self.host.token, "Origin": "https://example.org"}))
+        self.assertEqual(denied.exception.code, 403)
+        bad = urllib.request.Request(self.host.url + "/desktop/projects/p1/authorized",
+            data=json.dumps({"directories": [str(self.fixture.root / "missing")]}).encode(),
+            headers={"X-Cairn-Token": self.host.token, "Origin": self.host.url})
+        with self.assertRaises(urllib.error.HTTPError) as invalid:
+            urllib.request.urlopen(bad)
+        self.assertEqual(invalid.exception.code, 400)
+        self.assertEqual(json.loads(self.get("/desktop/projects/p1/authorized"))["directories"][0]["path"], str(folder))
+        with patch("web_host.subprocess.run") as run:
+            run.side_effect = [
+                type("Result", (), {"returncode": 0, "stdout": "abc123", "stderr": ""})(),
+                type("Result", (), {"returncode": 0, "stdout": "cairn-dispatch-p1\n", "stderr": ""})(),
+            ]
+            reset = urllib.request.Request(self.host.url + "/desktop/projects/p1/reset-worker", data=b"{}",
+                headers={"X-Cairn-Token": self.host.token, "Origin": self.host.url})
+            with urllib.request.urlopen(reset) as response:
+                self.assertTrue(json.load(response)["removed"])
+            self.assertEqual(run.call_args_list[0].args[0][:2], ["docker", "inspect"])
+            self.assertIn("cairn-dispatch-p1", run.call_args.args[0])
+
+    def test_project_creation_forwards_authorized_dirs(self):
+        import threading
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+
+        folder = self.fixture.root / "notes"
+        folder.mkdir()
+        captured = {}
+
+        class FakeServer(BaseHTTPRequestHandler):
+            def log_message(self, *_args):
+                pass
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", 0))
+                captured["body"] = json.loads(self.rfile.read(length))
+                raw = json.dumps({"project": {"id": "p9"}, "facts": [], "intents": [], "hints": []}).encode()
+                self.send_response(201)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+        server = HTTPServer(("127.0.0.1", 0), FakeServer)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with patch("web_host.SERVER_URL", f"http://127.0.0.1:{server.server_port}"), \
+                    patch.object(DesktopHost, "clear_stale_worker", return_value=False) as cleared:
+                request = urllib.request.Request(self.host.url + "/projects", data=json.dumps({
+                    "title": "t", "origin": "o", "goal": "g", "authorized_dirs": [str(folder)]}).encode(),
+                    headers={"X-Cairn-Token": self.host.token, "Origin": self.host.url})
+                with urllib.request.urlopen(request) as response:
+                    self.assertEqual(response.status, 201)
+        finally:
+            server.shutdown()
+            server.server_close()
+        cleared.assert_called_once_with("p9")
+        self.assertNotIn("authorized_dirs", captured["body"])
+        saved = json.loads((self.fixture.root / "output" / "p9" / "authorized.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved["directories"], [str(folder)])
+
+    def test_stale_worker_from_another_data_directory_is_removed(self):
+        import subprocess
+        foreign = json.dumps([{"Type": "bind", "Destination": "/home/kali/workspace",
+                               "Source": r"C:\OldInstall\CairnDesktopData\output\p1\workspace"},
+                              {"Type": "bind", "Destination": "/home/kali/authorized/1-notes",
+                               "Source": r"D:\notes", "RW": False}])
+        own = json.dumps([{"Type": "bind", "Destination": "/home/kali/workspace",
+                           "Source": str(self.fixture.root / "output" / "p1" / "workspace")}])
+        calls = []
+
+        def fake_run(args, **kwargs):
+            calls.append(args)
+            if args[:2] == ["docker", "inspect"]:
+                return subprocess.CompletedProcess(args, 0, stdout=foreign if len(calls) == 1 else own, stderr="")
+            if args[:2] == ["docker", "rm"]:
+                return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
+            return subprocess.CompletedProcess(args, 1, stdout="", stderr="no such container")
+
+        with patch("web_host.subprocess.run", side_effect=fake_run):
+            self.assertTrue(DesktopHost.clear_stale_worker("p1"))
+            self.assertEqual(calls[1], ["docker", "rm", "-f", "cairn-dispatch-p1"])
+            # A worker whose workspace lives under this data directory belongs to us.
+            self.assertFalse(DesktopHost.clear_stale_worker("p1"))
+            self.assertEqual(len(calls), 3)
+            # Invalid ids never reach docker; a missing container is a no-op.
+            self.assertFalse(DesktopHost.clear_stale_worker("../escape"))
+            self.assertFalse(DesktopHost.clear_stale_worker("p2"))
+            self.assertEqual(len(calls), 4)
+
+    def test_reset_worker_refuses_when_authorized_directory_disappeared(self):
+        folder = self.fixture.root / "notes-gone"
+        folder.mkdir()
+        headers = {"X-Cairn-Token": self.host.token, "Origin": self.host.url, "Content-Type": "application/json"}
+        request = urllib.request.Request(self.host.url + "/desktop/projects/p1/authorized",
+            data=json.dumps({"directories": [str(folder)]}).encode(), headers=headers)
+        with urllib.request.urlopen(request) as response:
+            self.assertTrue(json.load(response)["directories"][0]["exists"])
+        shutil.rmtree(folder)
+        described = json.loads(self.get("/desktop/projects/p1/authorized"))
+        self.assertFalse(described["directories"][0]["exists"])
+        with patch("web_host.subprocess.run") as run:
+            reset = urllib.request.Request(self.host.url + "/desktop/projects/p1/reset-worker", data=b"{}",
+                headers=headers)
+            with self.assertRaises(urllib.error.HTTPError) as missing:
+                urllib.request.urlopen(reset)
+            self.assertEqual(missing.exception.code, 400)
+            message = json.loads(missing.exception.read().decode())["detail"]
+            self.assertIn("授权目录已不存在", message)
+            self.assertIn(str(folder), message)
+            run.assert_not_called()
+            apply_missing = urllib.request.Request(self.host.url + "/desktop/projects/p1/authorized",
+                data=json.dumps({"directories": [str(folder)], "apply": True}).encode(), headers=headers)
+            with self.assertRaises(urllib.error.HTTPError) as invalid:
+                urllib.request.urlopen(apply_missing)
+            self.assertEqual(invalid.exception.code, 400)
+            self.assertIn("文件夹不存在或无法访问", invalid.exception.read().decode())
+            run.assert_not_called()
+
+    def test_pick_folder_requires_token_and_origin(self):
+        request = urllib.request.Request(self.host.url + "/desktop/pick-folder", data=b"{}",
+            headers={"X-Cairn-Token": self.host.token, "Origin": "https://example.org"})
+        with self.assertRaises(urllib.error.HTTPError) as denied:
+            urllib.request.urlopen(request)
+        self.assertEqual(denied.exception.code, 403)
+        starts = []
+        def picker(initial=""):
+            starts.append(initial)
+            return "D:////资料"
+        self.host.pick_folder = picker
+        request = urllib.request.Request(self.host.url + "/desktop/pick-folder",
+            data=json.dumps({"initial": "D:\\资料"}).encode(),
+            headers={"X-Cairn-Token": self.host.token, "Origin": self.host.url})
+        with urllib.request.urlopen(request) as response:
+            self.assertEqual(json.load(response)["path"], "D:////资料")
+        self.assertEqual(starts, ["D:\\资料"])
+
+    def test_authorized_dirs_auto_apply_when_idle_and_wait_when_running(self):
+        folder = self.fixture.root / "notes-auto"
+        folder.mkdir()
+        headers = {"X-Cairn-Token": self.host.token, "Origin": self.host.url, "Content-Type": "application/json"}
+        with patch("web_host.subprocess.run") as run:
+            run.side_effect = [
+                type("Result", (), {"returncode": 0, "stdout": "abc123", "stderr": ""})(),
+                type("Result", (), {"returncode": 0, "stdout": "cairn-dispatch-p1\n", "stderr": ""})(),
+            ]
+            request = urllib.request.Request(self.host.url + "/desktop/projects/p1/authorized",
+                data=json.dumps({"directories": [str(folder)], "apply": True}).encode(), headers=headers)
+            with urllib.request.urlopen(request) as response:
+                data = json.load(response)
+            self.assertTrue(data["applied"])
+            self.assertIn("已移除该任务的 Worker 容器", data["apply_message"])
+            self.assertIn("cairn-dispatch-p1", run.call_args.args[0])
+        with sqlite3.connect(self.db) as conn:
+            conn.execute("INSERT INTO intents VALUES('i9', 'p1', NULL, 'running action', 'test', 'worker-1', 't3', NULL)")
+            conn.commit()
+        conn.close()
+        with patch("web_host.subprocess.run") as run:
+            request = urllib.request.Request(self.host.url + "/desktop/projects/p1/authorized",
+                data=json.dumps({"directories": [str(folder)], "apply": True}).encode(), headers=headers)
+            with urllib.request.urlopen(request) as response:
+                data = json.load(response)
+            self.assertFalse(data["applied"])
+            self.assertIn("正在运行行动阶段", data["apply_message"])
+            run.assert_not_called()
+            reset = urllib.request.Request(self.host.url + "/desktop/projects/p1/reset-worker",
+                data=b"{}", headers=headers)
+            with self.assertRaises(urllib.error.HTTPError) as busy:
+                urllib.request.urlopen(reset)
+            self.assertEqual(busy.exception.code, 409)
+            self.assertIn("正在运行行动阶段", busy.exception.read().decode())
+            run.assert_not_called()
+
+    def test_reset_worker_distinguishes_missing_container_and_docker_failure(self):
+        import subprocess
+        headers = {"X-Cairn-Token": self.host.token, "Origin": self.host.url, "Content-Type": "application/json"}
+        folder = self.fixture.root / "notes-missing"
+        folder.mkdir()
+
+        def modern_cli(args, **kwargs):
+            # Docker 29.x: ``docker rm -f`` on a missing container exits 0 silently,
+            # so existence must come from inspect and rm must not be attempted.
+            if args[:2] == ["docker", "inspect"]:
+                return subprocess.CompletedProcess(args, 1, stdout="", stderr="error: no such object: cairn-dispatch-p1")
+            raise AssertionError(f"unexpected docker call: {args!r}")
+
+        with patch("web_host.subprocess.run", side_effect=modern_cli):
+            request = urllib.request.Request(self.host.url + "/desktop/projects/p1/authorized",
+                data=json.dumps({"directories": [str(folder)], "apply": True}).encode(), headers=headers)
+            with urllib.request.urlopen(request) as response:
+                data = json.load(response)
+            self.assertFalse(data["applied"])
+            self.assertIn("没有该任务的 Worker 容器", data["apply_message"])
+
+        def daemon_down(args, **kwargs):
+            return subprocess.CompletedProcess(args, 1, stdout="",
+                stderr="Cannot connect to the Docker daemon at unix:///var/run/docker.sock")
+
+        with patch("web_host.subprocess.run", side_effect=daemon_down):
+            request = urllib.request.Request(self.host.url + "/desktop/projects/p1/reset-worker", data=b"{}",
+                headers=headers)
+            with urllib.request.urlopen(request) as response:
+                result = json.load(response)
+            self.assertFalse(result["removed"])
+            self.assertIn("请确认 Docker 正在运行", result["message"])
+
+    def test_unexpected_errors_stay_json_and_invalid_json_is_reported(self):
+        request = urllib.request.Request(self.host.url + "/desktop/preferences", method="PUT",
+            data=b"{not json", headers={"X-Cairn-Token": self.host.token, "Content-Type": "application/json"})
+        with self.assertRaises(urllib.error.HTTPError) as invalid:
+            urllib.request.urlopen(request)
+        self.assertEqual(invalid.exception.code, 400)
+        self.assertIn("不是有效的 JSON", invalid.exception.read().decode())
+        with patch.object(DesktopHost, "summaries", side_effect=RuntimeError("boom")):
+            with self.assertRaises(urllib.error.HTTPError) as failure:
+                self.get("/projects")
+        self.assertEqual(failure.exception.code, 500)
+        self.assertEqual(failure.exception.headers.get("Content-Type"), "application/json; charset=utf-8")
+        self.assertIn("桌面服务内部错误", json.loads(failure.exception.read().decode())["detail"])
 
     def test_finding_cache_is_read_only_and_generation_requires_token(self):
         path = "/desktop/projects/p1/findings/f1"
