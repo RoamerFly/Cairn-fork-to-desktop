@@ -96,9 +96,12 @@ def test_local_process_kill_terminates_child_process_group(tmp_path: Path) -> No
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline:
         if os.name == "nt":
+            # tasklist prints the localized image name in the console code page;
+            # compare raw bytes so PYTHONUTF8 / code page differences cannot break decoding.
             result = subprocess.run(["tasklist", "/FI", f"PID eq {child_pid}", "/FO", "CSV"],
-                                    capture_output=True, text=True)
-            alive = f'"{child_pid}"' in result.stdout
+                                    capture_output=True,
+                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            alive = f'"{child_pid}"'.encode("ascii") in (result.stdout or b"")
         else:
             try:
                 os.kill(child_pid, 0)

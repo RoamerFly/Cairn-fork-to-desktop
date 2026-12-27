@@ -55,6 +55,26 @@ def task_healthcheck_enabled(config: DispatchConfig) -> bool:
     return config.runtime.worker_healthcheck == "startup_and_task"
 
 
+def authorized_dirs_note(container_manager: ContainerManager, project_id: str) -> str:
+    """Tell the worker about read-only local directories the user authorized."""
+    getter = getattr(container_manager, "authorized_directories", None)
+    if not callable(getter):
+        return ""
+    try:
+        mounts = getter(project_id)
+    except Exception:  # noqa: BLE001 - a missing sidecar must never fail a task
+        return ""
+    if not mounts:
+        return ""
+    listing = "\n".join(f"- {destination}（只读）" for _source, destination in mounts)
+    return (
+        "\n\n# 本机授权文件目录\n"
+        "用户已为本任务授权以下本机目录，以只读方式挂载在容器内。可直接列出并读取其中的文件来完成任务；"
+        "不要尝试修改这些目录，也不要把其中的内容上传到外部服务。\n"
+        f"{listing}\n"
+    )
+
+
 def write_graph_snapshot_reference(
     container_manager: ContainerManager,
     container_name: str,

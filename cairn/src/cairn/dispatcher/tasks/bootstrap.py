@@ -15,6 +15,7 @@ from cairn.dispatcher.runtime.cancellation import TaskCancellation
 from cairn.dispatcher.runtime.containers import ContainerManager
 from cairn.dispatcher.runtime.heartbeat import HeartbeatLease
 from cairn.dispatcher.tasks.common import (
+    authorized_dirs_note,
     best_effort_release,
     cancel_reason,
     did_timeout,
@@ -92,7 +93,7 @@ def run_bootstrap_task(
         prompt = render_prompt(
             load_prompt(config.runtime.prompt_group, "bootstrap.md", config.runtime.output_language),
             _bootstrap_prompt_replacements(project),
-        )
+        ) + authorized_dirs_note(container_manager, project.project.id)
 
         session = driver.prepare_session()
         execute = driver.build_execute(worker, prompt, session)
