@@ -124,6 +124,20 @@ def main():
                 # Restore the graph defaults used by the rest of this smoke.
                 js("document.getElementById('layout').value='klay_tb'; document.getElementById('panel-width').value='390'; savePreferences(); true")
                 wait_for(f"{prefix}.layoutMode === 'klay_tb'")
+                # The settings back button returns to the graph for normal settings
+                # and to the open workbench drawer for quick model setup.
+                js("show('settings'); true")
+                wait_for("!document.getElementById('settings').classList.contains('hidden')")
+                assert js("document.getElementById('back-model').textContent") == '返回任务过程图'
+                js("document.getElementById('back-model').click(); true")
+                wait_for("document.getElementById('settings').classList.contains('hidden') && !document.getElementById('stage').classList.contains('hidden') && document.getElementById('contest').classList.contains('hidden')")
+                js("toggleWorkbench(true); show('settings', true); true")
+                wait_for("!document.getElementById('settings').classList.contains('hidden')")
+                assert js("document.getElementById('back-model').textContent") == '取消'
+                js("document.getElementById('back-model').click(); true")
+                wait_for("document.getElementById('settings').classList.contains('hidden') && !document.getElementById('contest').classList.contains('hidden')")
+                js("toggleWorkbench(false); true")
+                wait_for("document.getElementById('contest').classList.contains('hidden')")
             # Workbench drawer and WP entry live inside the task graph page.
             js("toggleWorkbench(true); true")
             wait_for("!document.getElementById('contest').classList.contains('hidden') && document.getElementById('contest-session').options.length > 0")

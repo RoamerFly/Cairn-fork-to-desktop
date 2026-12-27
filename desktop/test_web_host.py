@@ -426,6 +426,32 @@ class WebHostTests(unittest.TestCase):
         self.assertEqual(failure.exception.headers.get("Content-Type"), "application/json; charset=utf-8")
         self.assertIn("桌面服务内部错误", json.loads(failure.exception.read().decode())["detail"])
 
+    def test_non_object_json_bodies_are_rejected_without_changing_state(self):
+        folder = self.fixture.root / "notes-object"
+        folder.mkdir()
+        headers = {"X-Cairn-Token": self.host.token, "Origin": self.host.url, "Content-Type": "application/json"}
+        saved = urllib.request.Request(self.host.url + "/desktop/projects/p1/authorized",
+            data=json.dumps({"directories": [str(folder)]}).encode(), headers=headers)
+        with urllib.request.urlopen(saved) as response:
+            self.assertEqual(response.status, 200)
+        cases = [
+            ("POST", "/desktop/projects/p1/authorized"),
+            ("POST", "/desktop/contest"),
+            ("POST", "/desktop/window"),
+            ("POST", "/desktop/action"),
+            ("PUT", "/desktop/preferences"),
+            ("POST", "/projects"),
+        ]
+        for method, path in cases:
+            request = urllib.request.Request(self.host.url + path, data=b"[]", method=method, headers=headers)
+            with self.assertRaises(urllib.error.HTTPError) as invalid:
+                urllib.request.urlopen(request)
+            self.assertEqual(invalid.exception.code, 400, path)
+            self.assertIn("请求内容必须是 JSON 对象", invalid.exception.read().decode())
+        # A rejected array body must never clear the saved authorized directories.
+        described = json.loads(self.get("/desktop/projects/p1/authorized"))
+        self.assertEqual([item["path"] for item in described["directories"]], [str(folder)])
+
     def test_finding_cache_is_read_only_and_generation_requires_token(self):
         path = "/desktop/projects/p1/findings/f1"
         self.assertFalse(json.loads(self.get(path))["available"])

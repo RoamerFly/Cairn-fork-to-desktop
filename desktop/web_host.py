@@ -34,6 +34,16 @@ PREFERENCE_DEFAULTS = {"layout_mode": "klay_tb", "actor_name": "用户", "sidePa
 PREFERENCE_LOCK = threading.Lock()
 
 
+def parse_object(raw: bytes, *, allow_empty: bool = False) -> dict:
+    """Decode a JSON object body; arrays and scalars are client errors, not 500s."""
+    if allow_empty and not raw:
+        return {}
+    payload = json.loads(raw)
+    if not isinstance(payload, dict):
+        raise ValueError("请求内容必须是 JSON 对象")
+    return payload
+
+
 def read_preferences(path: Path) -> dict:
     try:
         saved = json.loads(path.read_text(encoding="utf-8"))
@@ -130,9 +140,9 @@ class DesktopHost:
                     if path == "/desktop/pick-folder" and self.command == "POST":
                         if self.headers.get("Origin") != owner.url:
                             return self.reply(403, {"detail": "Invalid origin"})
-                        payload = json.loads(body or b"{}")
-                        initial = payload.get("initial") if isinstance(payload, dict) else ""
-                        initial = initial if isinstance(initial, str) and len(initial) <= 400 else ""
+                        payload = parse_object(body, allow_empty=True)
+                        initial = payload.get("initial") if isinstance(payload.get("initial"), str) else ""
+                        initial = initial if len(initial) <= 400 else ""
                         picker = owner.pick_folder or native_pick_folder
                         return self.reply(200, {"path": picker(initial)})
                     segments = path.strip("/").split("/")
@@ -146,11 +156,11 @@ class DesktopHost:
                             if self.headers.get("Origin") != owner.url:
                                 return self.reply(403, {"detail": "Invalid origin"})
                             detail = owner.detail(pid)
-                            payload = json.loads(body or b"{}")
-                            directories = payload.get("directories") if isinstance(payload, dict) else None
+                            payload = parse_object(body, allow_empty=True)
+                            directories = payload.get("directories")
                             write_authorized(pid, directories)
                             result = describe_authorized(pid)
-                            if isinstance(payload, dict) and payload.get("apply") is True:
+                            if payload.get("apply") is True:
                                 busy = owner.active_work(detail)
                                 if busy:
                                     result.update(applied=False, apply_message="已保存。" + busy)
@@ -174,7 +184,7 @@ class DesktopHost:
                                                               + "；".join(missing)})
                         return self.reply(200, owner.reset_worker(pid))
                     if path == "/desktop/contest" and self.command == "POST":
-                        payload = json.loads(body)
+                        payload = parse_object(body)
                         if payload.get("action") in ("python_run", "python_stop", "analyze", "open_inputs", "local_path", "local_file", "open_page") and self.headers.get("Origin") != owner.url:
                             return self.reply(403, {"detail": "Invalid origin"})
                         if payload.get("action") in ("local_path", "local_file", "open_page"):
@@ -229,9 +239,9 @@ class DesktopHost:
                         if self.command == "GET":
                             return self.reply(200, read_preferences(preferences))
                         if self.command == "PUT":
-                            return self.reply(200, update_preferences(preferences, json.loads(body)))
+                            return self.reply(200, update_preferences(preferences, parse_object(body)))
                     if path == "/desktop/window" and self.command == "POST":
-                        request = json.loads(body)
+                        request = parse_object(body)
                         if request.get("action") == "tray" and owner.minimize_to_tray:
                             owner.minimize_to_tray()
                         elif request.get("action") == "exit" and owner.exit_application:
@@ -244,12 +254,10 @@ class DesktopHost:
                             return self.reply(400, {"detail": "未知窗口操作"})
                         return self.reply(200, {"accepted": True})
                     if path == "/desktop/action" and self.command == "POST":
-                        request = json.loads(body)
+                        request = parse_object(body)
                         return self.reply(200, owner.service.action(request.pop("action"), request))
                     if path == "/projects" and self.command == "POST":
-                        payload = json.loads(body or b"{}")
-                        if not isinstance(payload, dict):
-                            return self.reply(400, {"detail": "请求格式无效"})
+                        payload = parse_object(body, allow_empty=True)
                         directories = payload.pop("authorized_dirs", None)
                         single = payload.pop("authorized_dir", None)
                         if directories is None and single:
