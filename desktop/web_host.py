@@ -20,11 +20,12 @@ import yaml
 from core import CREATE_NO_WINDOW, SERVER_URL, app_version, data_root, output_root, runtime_root
 from contest import ContestNotebook
 from findings import generate_finding, read_finding
-from graph_data import read_projects, read_record_text, read_runs
+from graph_data import read_project_summaries, read_projects, read_record_text, read_runs
 from graph_inject import GraphInjectionError, inject_graph
 from local_dirs import (
     describe as describe_authorized, native_pick_folder, normalize_directories, read_authorized, write_authorized,
 )
+from storage_report import cleanup_stale_temp, storage_usage
 from web_service import DesktopService
 
 WEB = Path(__file__).resolve().parent / "web"
@@ -38,7 +39,10 @@ def parse_object(raw: bytes, *, allow_empty: bool = False) -> dict:
     """Decode a JSON object body; arrays and scalars are client errors, not 500s."""
     if allow_empty and not raw:
         return {}
-    payload = json.loads(raw)
+    try:
+        payload = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValueError("请求内容不是有效的 JSON") from exc
     if not isinstance(payload, dict):
         raise ValueError("请求内容必须是 JSON 对象")
     return payload
@@ -102,14 +106,18 @@ class DesktopHost:
             def log_message(self, *_):
                 pass
 
-            def reply(self, status, content, mime="application/json; charset=utf-8"):
+            def reply(self, status, content, mime="application/json; charset=utf-8", *, cache="no-store", etag=None):
+                if content is None:
+                    content = b""
                 body = content if isinstance(content, bytes) else (
                     json.dumps(content, ensure_ascii=False).encode() if mime.startswith("application/json")
                     else content.encode())
                 self.send_response(status)
                 self.send_header("Content-Type", mime)
                 self.send_header("Content-Length", str(len(body)))
-                self.send_header("Cache-Control", "no-store")
+                self.send_header("Cache-Control", cache)
+                if etag:
+                    self.send_header("ETag", etag)
                 self.send_header("X-Content-Type-Options", "nosniff")
                 self.send_header("Referrer-Policy", "same-origin")
                 self.send_header("Content-Security-Policy", "frame-ancestors 'self'")
@@ -157,6 +165,8 @@ class DesktopHost:
                                 return self.reply(403, {"detail": "Invalid origin"})
                             detail = owner.detail(pid)
                             payload = parse_object(body, allow_empty=True)
+                            if "directories" not in payload:
+                                return self.reply(400, {"detail": "缺少授权目录列表（directories）"})
                             directories = payload.get("directories")
                             write_authorized(pid, directories)
                             result = describe_authorized(pid)
@@ -185,22 +195,24 @@ class DesktopHost:
                         return self.reply(200, owner.reset_worker(pid))
                     if path == "/desktop/contest" and self.command == "POST":
                         payload = parse_object(body)
-                        if payload.get("action") in ("python_run", "python_stop", "analyze", "open_inputs", "local_path", "local_file", "open_page") and self.headers.get("Origin") != owner.url:
+                        action = payload.get("action")
+                        if not isinstance(action, str) or not action:
+                            return self.reply(400, {"detail": "缺少工作台操作名称（action）"})
+                        if action in ("python_run", "python_stop", "analyze", "open_inputs", "local_path", "local_file", "open_page") and self.headers.get("Origin") != owner.url:
                             return self.reply(403, {"detail": "Invalid origin"})
-                        if payload.get("action") in ("local_path", "local_file", "open_page"):
+                        if action in ("local_path", "local_file", "open_page"):
                             from input_sources import local_input, web_url
-                            action = payload["action"]
                             value = payload.get("value")
                             if action in ("local_path", "local_file"):
                                 return self.reply(200, local_input(value, action == "local_file"))
                             web_url(value)
                             os.startfile("microsoft-edge:" + value)
                             return self.reply(200, {})
-                        if payload.get("action") == "open_inputs":
+                        if action == "open_inputs":
                             result=owner.contest.handle({**payload, "action":"input_directory"}, "", "")
                             os.startfile(result["path"])
                             return self.reply(200, {})
-                        if payload.get("action") == "open_wp":
+                        if action == "open_wp":
                             name = payload.get("folder")
                             root = (output_root() / "WP").resolve()
                             if not isinstance(name, str) or not re.fullmatch(r"WP-[^/\\:]*-[0-9a-f]{10}", name):
@@ -210,12 +222,12 @@ class DesktopHost:
                                 raise ValueError("找不到该 WP 目录")
                             os.startfile(str(folder))
                             return self.reply(200, {})
-                        if payload.get("action") in ("open_exports", "open_agent"):
-                            folder = output_root() / ("Agent资料" if payload["action"] == "open_agent" else "工作记录")
+                        if action in ("open_exports", "open_agent"):
+                            folder = output_root() / ("Agent资料" if action == "open_agent" else "工作记录")
                             if folder.is_dir():
                                 os.startfile(str(folder))
                             return self.reply(200, {})
-                        key = owner.service.key if payload.get("action") in ("chat", "analyze") else ""
+                        key = owner.service.key if action in ("chat", "analyze") else ""
                         return self.reply(200, owner.contest.handle(payload, key, owner.service.model))
                     if path == "/graph" and self.command == "GET":
                         page = (owner.static / "index.html").read_text(encoding="utf-8")
@@ -229,10 +241,23 @@ class DesktopHost:
                         file = (base / path.split("/", 2)[2]).resolve()
                         if not file.is_relative_to(base.resolve()) or not file.is_file():
                             return self.reply(404, {"detail": "File not found"})
-                        return self.reply(200, file.read_bytes(), mimetypes.guess_type(file)[0] or "application/octet-stream")
+                        try:
+                            info = file.stat()
+                        except OSError:
+                            return self.reply(404, {"detail": "File not found"})
+                        etag = f'"{info.st_mtime_ns:x}-{info.st_size:x}"'
+                        tags = {tag.strip() for tag in self.headers.get("If-None-Match", "").split(",") if tag.strip()}
+                        if "*" in tags or etag in tags or "W/" + etag in tags:
+                            return self.reply(304, b"", "text/plain; charset=utf-8",
+                                              cache="private, no-cache", etag=etag)
+                        return self.reply(200, file.read_bytes(), mimetypes.guess_type(file)[0] or "application/octet-stream",
+                                          cache="private, no-cache", etag=etag)
                     if path == "/desktop/status":
                         known = parse_qs(parsed.query).get("log_revision", [None])[0]
-                        revision = int(known) if known is not None else None
+                        try:
+                            revision = int(known) if known is not None else None
+                        except ValueError:
+                            revision = None
                         return self.reply(200, owner.service.status(revision))
                     if path == "/desktop/preferences":
                         preferences = data_root() / "ui.json"
@@ -240,6 +265,15 @@ class DesktopHost:
                             return self.reply(200, read_preferences(preferences))
                         if self.command == "PUT":
                             return self.reply(200, update_preferences(preferences, parse_object(body)))
+                    if path == "/desktop/storage" and self.command == "GET":
+                        return self.reply(200, storage_usage())
+                    if path == "/desktop/storage/cleanup" and self.command == "POST":
+                        if self.headers.get("Origin") != owner.url:
+                            return self.reply(403, {"detail": "Invalid origin"})
+                        payload = parse_object(body, allow_empty=True)
+                        if payload.get("confirm") is not True:
+                            return self.reply(400, {"detail": "请确认后再清理过期临时文件"})
+                        return self.reply(200, cleanup_stale_temp())
                     if path == "/desktop/window" and self.command == "POST":
                         request = parse_object(body)
                         if request.get("action") == "tray" and owner.minimize_to_tray:
@@ -255,7 +289,10 @@ class DesktopHost:
                         return self.reply(200, {"accepted": True})
                     if path == "/desktop/action" and self.command == "POST":
                         request = parse_object(body)
-                        return self.reply(200, owner.service.action(request.pop("action"), request))
+                        action = request.pop("action", None)
+                        if not isinstance(action, str) or not action.strip():
+                            return self.reply(400, {"detail": "缺少操作名称（action）"})
+                        return self.reply(200, owner.service.action(action, request))
                     if path == "/projects" and self.command == "POST":
                         payload = parse_object(body, allow_empty=True)
                         directories = payload.pop("authorized_dirs", None)
@@ -353,9 +390,13 @@ class DesktopHost:
                 except KeyError:
                     self.reply(404, {"detail": "记录不存在"})
                 except json.JSONDecodeError:
-                    self.reply(400, {"detail": "请求内容不是有效的 JSON"})
-                except (ValueError, OSError, sqlite3.Error) as exc:
+                    self.reply(500, {"detail": "桌面服务内部错误：本地数据文件不是有效的 JSON"})
+                except ValueError as exc:
                     self.reply(400, {"detail": str(exc)})
+                except sqlite3.Error as exc:
+                    self.reply(500, {"detail": f"桌面服务内部错误：本地数据库读取失败（{exc}）"})
+                except OSError as exc:
+                    self.reply(500, {"detail": f"桌面服务内部错误：本地文件操作失败（{exc}）"})
                 except Exception as exc:  # keep API errors predictable for the desktop UI
                     self.reply(500, {"detail": f"桌面服务内部错误：{exc}"})
 
@@ -478,11 +519,8 @@ class DesktopHost:
         return normalize(details[0])
 
     def summaries(self):
-        return [{**normalize(d)["project"], "fact_count": len(d["facts"]),
-                 "intent_count": len(d["intents"]), "hint_count": len(d["hints"]),
-                 "working_intent_count": sum(bool(i.get("worker")) and not i.get("to") for i in d["intents"]),
-                 "unclaimed_intent_count": sum(not i.get("worker") and not i.get("to") for i in d["intents"])}
-                for d in read_projects(data_root() / "cairn" / "cairn.db")]
+        return [normalize({"project": item})["project"]
+                for item in read_project_summaries(data_root() / "cairn" / "cairn.db")]
 
     def settings(self):
         database = data_root() / "cairn" / "cairn.db"
@@ -491,9 +529,10 @@ class DesktopHost:
         with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
             conn.row_factory = sqlite3.Row
             try:
-                return dict(conn.execute("SELECT intent_timeout, reason_timeout FROM settings LIMIT 1").fetchone())
+                row = conn.execute("SELECT intent_timeout, reason_timeout FROM settings LIMIT 1").fetchone()
             except sqlite3.Error:
-                return {"intent_timeout": 15, "reason_timeout": 15}
+                row = None
+            return dict(row) if row else {"intent_timeout": 15, "reason_timeout": 15}
 
     @staticmethod
     def timeline(detail):

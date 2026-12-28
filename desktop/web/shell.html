@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Cairn 桌面控制中心</title><link rel="icon" href="/desktop-icons/cairn.ico">
+<title>Cairn 桌面版</title><link rel="icon" href="/desktop-icons/cairn.ico">
 <link rel="stylesheet" href="/desktop-assets/shell.css">
 <link rel="stylesheet" href="/desktop-assets/contest.css"><link rel="stylesheet" href="/desktop-assets/studio.css"><link rel="stylesheet" href="/desktop-assets/workbench.css">
 </head><body>
@@ -12,7 +12,7 @@
  <button class="tab" id="settings-tab" onclick="show('settings')">设置</button>
  <span class="graph-note">Codex · DeepSeek</span>
  <button id="state" class="state" title="查看运行环境" onclick="openEnv()">正在读取状态</button>
- <button onclick="document.getElementById('about').classList.remove('hidden')">关于</button>
+ <button onclick="openAbout()">关于</button>
 </nav>
 <div id="notice" class="banner hidden" role="status"></div>
 
@@ -75,17 +75,21 @@
    <div class="status-line"><span>后台任务</span><span>Docker · 独立项目容器</span></div>
    <p class="help">工作台的 Python 脚本在本机运行，任务过程图由 Docker 执行。</p>
    <label class="field">数据根目录</label><p id="settings-storage" class="path"></p>
-   <div class="actions"><button onclick="action('open_storage')">打开数据目录</button><button onclick="action('open_output')">打开任务产物</button></div>
-   <p class="help">data 存放数据库与设置；output 存放每个项目的报告、证据和执行记录。便携使用时将 EXE、python 和 CairnDesktopData 一起复制。</p>
+   <div class="status-line"><span>数据占用</span><span id="storage-total">正在读取…</span></div>
+   <div id="storage-usage" class="storage-usage"></div>
+   <p class="help" id="storage-partial" hidden>统计耗时较长，以上为部分结果；再次刷新可继续估算。</p>
+   <p class="help" id="storage-temp-note">正在检查过期临时项…</p>
+   <div class="actions"><button onclick="action('open_storage')">打开数据目录</button><button onclick="action('open_output')">打开任务产物</button><button id="storage-refresh" onclick="loadStorageUsage(true)">刷新占用</button><button id="storage-clean" onclick="cleanupStorage()" disabled>清理过期临时项</button></div>
+   <p class="help">data 存放数据库与设置；output 存放每个项目的报告、证据和执行记录。清理仅删除超过 24 小时的临时项，不会删除报告、对话或附件。便携使用时将 EXE、python 和 CairnDesktopData 一起复制。</p>
   </section>
   <section class="card wide"><h2>关闭行为</h2><label class="field" for="close-behavior">关闭主窗口时</label><select id="close-behavior"><option value="ask">每次询问</option><option value="exit">退出前询问</option><option value="tray">最小化到系统托盘</option></select><div class="actions"><button id="save-close" onclick="saveCloseBehavior()">保存关闭行为</button></div><p id="close-choice" class="help">退出程序前会显示确认弹窗；选择托盘后，关闭窗口会隐藏程序并继续运行任务。</p><p class="help">即使曾记住“退出”，现在也会再次确认。托盘菜单的“退出”同样会弹窗确认。</p></section>
- </div></details></div><p class="settings-foot">Cairn 桌面控制中心 __VERSION__ · 开发者 RoamerFly</p>
+ </div></details></div><p class="settings-foot">Cairn 桌面版 __VERSION__ · 开发者 RoamerFly</p>
 </div></main>
-<div id="about" class="about hidden" onclick="if(event.target===this)this.classList.add('hidden')"><section class="card">
- <img src="/desktop-icons/cairn.png" alt="Cairn 图标"><h2>Cairn 桌面控制中心 __VERSION__</h2>
+<div id="about" class="about hidden" role="dialog" aria-modal="true" aria-labelledby="about-title" onclick="if(event.target===this)closeAbout()"><section class="card">
+ <img src="/desktop-icons/cairn.png" alt="Cairn 图标"><h2 id="about-title">Cairn 桌面版 __VERSION__</h2>
  <p>开发者：RoamerFly<br>Cairn 核心：0.2.1<br>界面：WebView2<br>脚本：本地 Python<br>后台：Codex Worker · DeepSeek API · Docker</p>
  <p><a target="_blank" rel="noreferrer" href="https://github.com/RoamerFly">开发者主页</a> · <a target="_blank" rel="noreferrer" href="https://github.com/RoamerFly/Cairn-fork-to-desktop">项目仓库</a> · <a target="_blank" rel="noreferrer" href="https://github.com/RoamerFly/Cairn-fork-to-desktop/issues">问题反馈</a></p>
- <button onclick="document.getElementById('about').classList.add('hidden')">关闭</button>
+ <button id="about-close" onclick="closeAbout()">关闭</button>
 </section></div>
 <div id="shutdown-overlay" class="shutdown-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="shutdown-title">
  <section class="shutdown-panel">

@@ -40,6 +40,17 @@ def write_json(path, value):
         staged.unlink(missing_ok=True)
 
 
+def quarantine_file(path):
+    """Move a damaged JSON file aside so the notebook stays usable."""
+    try:
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+        target = path.with_name(f"{path.name}.corrupt-{stamp}-{uuid4().hex[:6]}")
+        path.replace(target)
+        return target
+    except OSError:
+        return None
+
+
 def model_reply(key, model, messages, thinking):
     if not key:
         raise ValueError("请先在“设置”页保存模型密钥。")
@@ -253,11 +264,28 @@ class ContestNotebook:
     def state(self):
         # Loading the notebook should not block startup of the rest of the desktop.
         if self._state is None:
+            default = {"active": "legacy", "sessions": [
+                {"id": "legacy", **profile({"name": "日常练习"})}]}
+            loaded_state = None
             if self.index.exists():
-                self._state = json.loads(self.index.read_text(encoding="utf-8"))
-            else:
-                self._state = {"active": "legacy", "sessions": [
-                    {"id": "legacy", **profile({"name": "日常练习"})}]}
+                try:
+                    loaded = json.loads(self.index.read_text(encoding="utf-8"))
+                    sessions = loaded.get("sessions") if isinstance(loaded, dict) else None
+                    if (isinstance(sessions, list) and sessions
+                            and all(isinstance(item, dict) and isinstance(item.get("id"), str) for item in sessions)):
+                        active = loaded.get("active")
+                        if not isinstance(active, str) or not any(item["id"] == active for item in sessions):
+                            loaded["active"] = sessions[0]["id"]
+                        loaded_state = loaded
+                except (OSError, UnicodeDecodeError, ValueError):
+                    loaded_state = None
+                if loaded_state is None:
+                    quarantine_file(self.index)
+                    try:
+                        write_json(self.index, default)
+                    except OSError:
+                        pass
+            self._state = loaded_state or default
         return self._state
 
     def report_path(self, ident):
@@ -276,12 +304,34 @@ class ContestNotebook:
             question.pop("auto_title", None)
         write_json(self.root / (question["id"] + ".json"), question)
 
+    def report_draft(self, question, ident):
+        """Read an editable WP draft; a damaged draft is backed up and rebuilt."""
+        path = self.report_path(ident)
+        if path.exists():
+            try:
+                draft = json.loads(path.read_text(encoding="utf-8"))
+                if (isinstance(draft, dict) and isinstance(draft.get("sections"), list)
+                        and isinstance(draft.get("proofs"), list) and isinstance(draft.get("revision"), int)):
+                    return draft
+                raise ValueError("invalid report")
+            except (OSError, UnicodeDecodeError, ValueError):
+                quarantine_file(path)
+        return initial_report(question)
+
     def read(self, ident):
         if not isinstance(ident, str) or not re.fullmatch(r"[0-9a-f]{32}", ident):
             raise ValueError("无效主题编号")
-        q = json.loads((self.root / (ident + ".json")).read_text(encoding="utf-8"))
-        if q["id"] != ident:
-            raise ValueError("主题编号不匹配")
+        path = self.root / (ident + ".json")
+        if not path.is_file():
+            raise ValueError("对话不存在或已被删除")
+        try:
+            q = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(q, dict) or q.get("id") != ident or not isinstance(q.get("events"), list):
+                raise ValueError("invalid question")
+        except (OSError, UnicodeDecodeError, ValueError):
+            backup = quarantine_file(path)
+            detail = f"，已备份为 {backup.name}" if backup else ""
+            raise ValueError(f"对话记录已损坏{detail}，无法打开。") from None
         for event in q["events"]:
             if event.get("role") == "verdict" and event.get("state") == "等待判题":
                 event["state"] = "等待核验"
@@ -302,8 +352,15 @@ class ContestNotebook:
         return q
 
     def questions(self, session):
-        questions = (self.read(p.stem) for p in self.root.glob("*.json"))
-        return sorted((q for q in questions if q["session"] == session), key=lambda q: q["created"])
+        questions = []
+        for path in self.root.glob("*.json"):
+            try:
+                q = self.read(path.stem)
+            except (OSError, ValueError):
+                continue
+            if q["session"] == session:
+                questions.append(q)
+        return sorted(questions, key=lambda q: q["created"])
 
     def session(self, ident):
         for item in self.state["sessions"]:
@@ -528,7 +585,9 @@ class ContestNotebook:
         return q
 
     def handle(self, body, key, model):
-        action = body["action"]
+        action = body.get("action")
+        if not isinstance(action, str) or not action:
+            raise ValueError("缺少工作台操作名称（action）")
         if action == "analyze":
             return self.analyze(body, key, model)
         if action in ("python_run", "python_stop"):
@@ -572,7 +631,9 @@ class ContestNotebook:
                 return export_wp(session, self.questions(sid), True)
             if action in ("export_all", "agent_all"):
                 return self.export(session, self.questions(sid), True, body if action == "agent_all" else None)
-            ident = body["id"]
+            ident = body.get("id")
+            if not isinstance(ident, str) or not ident:
+                raise ValueError("缺少对话编号（id）")
             if ident in self.busy and not (action == "read" and ident in self.python_jobs):
                 raise ValueError("当前主题正在处理中，请稍后重试。")
             question = self.read(ident)
@@ -583,7 +644,7 @@ class ContestNotebook:
                 return question
             if action == "wp_capture":
                 path = self.report_path(ident)
-                draft = json.loads(path.read_text("utf8")) if path.exists() else initial_report(question)
+                draft = self.report_draft(question, ident)
                 if len(draft["proofs"]) >= 12:
                     raise ValueError("WP 已有 12 张图，请先在编辑器中取消勾选部分图片")
                 if not isinstance(body.get("screenshot"), dict):
@@ -616,7 +677,7 @@ class ContestNotebook:
                 raise ValueError("当前主题没有该截图")
             if action in ("report_read", "report_save", "report_export"):
                 path = self.report_path(ident)
-                draft = json.loads(path.read_text("utf8")) if path.exists() else initial_report(question)
+                draft = self.report_draft(question, ident)
                 if action == "report_read":
                     return {**draft, "fields": SECTIONS, "project": session["name"],
                             "layout": photo_layout(question), "info": report_info(session, question)}

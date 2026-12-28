@@ -26,8 +26,9 @@ Worker 镜像提供 Kali Linux、命令行工具、浏览器依赖、资料库�
 | `window_lifecycle.py` | 关闭确认弹窗、最小化到托盘、退出前停止服务 |
 | `single_instance.py` | Windows 命名互斥量，重复启动唤回已有窗口 |
 | `graph_inject.py` | 把 `desktop/web` 中的扩展脚本与模板注入上游图页 |
-| `graph_data.py` | 只读查询项目图、事实、行动与阶段归档 |
+| `graph_data.py` | 只读查询项目图、事实、行动与阶段归档；按项目过滤并批量查询子表，列表汇总使用 SQL 聚合 |
 | `local_dirs.py` | 本机授权目录的校验、去重、上限、落盘、容器内路径映射与原生目录选择 |
+| `storage_report.py` | 统计各类数据占用；仅清理超过 24 小时、位于白名单位置的应用临时文件/目录 |
 | `contest.py`、`contest_tools.py` | 工作台本地对话、附件、手动操作记录、模板与用量记录 |
 | `contest_export.py`、`writeup.py`、`wp_handoff.py` | 主题/项目日志、WP 模板与报告、交接材料的打包导出 |
 | `screen_wp.py` | 主屏截图并写入本地报告材料 |
@@ -36,7 +37,7 @@ Worker 镜像提供 Kali Linux、命令行工具、浏览器依赖、资料库�
 | `python_runner.py`、`table_analysis.py` | 用户本地 Python 运行与只读表格分析 |
 | `question_source.py`、`input_sources.py` | 公开题面导入、本机路径与浏览器链接处理 |
 | `capture_run.py` | 外部运行记录的采集 CLI（随便携包分发） |
-| `build.py` | 打包脚本：版本校验、PyInstaller 单文件 EXE、便携 ZIP、`SHA256SUMS.txt` |
+| `build.py` | 打包脚本：版本校验、PyInstaller 单文件 EXE、便携 ZIP、`SHA256SUMS.txt`，成功后清理中间文件与旧版便携包（`--keep-work` 可保留） |
 | `smoke_test.py`、`webview_smoke.py` | 运行包冒烟与 WebView2 界面烟雾测试 |
 
 ## 前端结构
@@ -69,7 +70,7 @@ Worker 镜像提供 Kali Linux、命令行工具、浏览器依赖、资料库�
 python -m pytest desktop cairn/tests -q
 python desktop\smoke_test.py
 python desktop\webview_smoke.py --fixture
-python -m py_compile desktop\core.py desktop\web_main.py desktop\web_host.py desktop\web_service.py desktop\window_lifecycle.py desktop\single_instance.py desktop\graph_data.py desktop\graph_inject.py desktop\local_dirs.py desktop\contest.py desktop\contest_export.py desktop\contest_tools.py desktop\writeup.py desktop\wp_handoff.py desktop\screen_wp.py desktop\findings.py desktop\puzzle_agent.py desktop\puzzle_steps.py desktop\sandbox_task.py desktop\python_runner.py desktop\table_analysis.py desktop\question_source.py desktop\input_sources.py desktop\capture_run.py desktop\build.py
+python -m py_compile desktop\core.py desktop\web_main.py desktop\web_host.py desktop\web_service.py desktop\window_lifecycle.py desktop\single_instance.py desktop\graph_data.py desktop\graph_inject.py desktop\local_dirs.py desktop\storage_report.py desktop\contest.py desktop\contest_export.py desktop\contest_tools.py desktop\writeup.py desktop\wp_handoff.py desktop\screen_wp.py desktop\findings.py desktop\puzzle_agent.py desktop\puzzle_steps.py desktop\sandbox_task.py desktop\python_runner.py desktop\table_analysis.py desktop\question_source.py desktop\input_sources.py desktop\capture_run.py desktop\build.py
 ```
 
 `desktop/test_*.py` 均为 `unittest` 用例，`pytest` 可统一收集；单独运行某个文件（如 `python desktop\test_web_host.py`）也可以。
@@ -78,9 +79,10 @@ python -m py_compile desktop\core.py desktop\web_main.py desktop\web_host.py des
 
 - `smoke_test.py`：运行包解压、配置生成、旧数据迁移、Compose 配置和 EXE 单实例行为。
 - `test_graph_data.py`：只读查询、分支汇合、未完成目标、循环数据和节点日志关联。
-- `test_web_host.py`：原资源、离线查询/快照、节点归档、界面偏好与请求边界；授权目录保存/应用、运行中 409、`reset-worker`（容器存在、不存在、Docker 不可用三种情况）、`clear_stale_worker` 残留清理、目录选择接口。
+- `test_web_host.py`：原资源、离线查询/快照、节点归档、界面偏好与请求边界；授权目录保存/应用、运行中 409、`reset-worker`（容器存在、不存在、Docker 不可用三种情况）、`clear_stale_worker` 残留清理、目录选择接口；静态资源 ETag/304、缺少 action/id 的 400、损坏工作台索引自愈、存储占用与确认清理接口。
+- `test_storage_report.py`：占用分类不重复计数、只清理超过 24 小时的白名单临时项、新临时文件与工作区内文件不受影响。
 - `test_local_dirs.py`：Windows 绝对路径校验、数量上限、去重、持久化、容器内路径映射与目录缺失标记。
 - `test_graph_inject.py`：注入锚点、脚本/模板完整性与图页中文文案覆盖。
-- `test_build.py`：版本一致性、页面资源打包、便携包与校验和生成。
-- `test_contest.py`、`test_attachments.py`、`test_puzzles.py`、`test_python_runner.py`、`test_question_source.py`、`test_table_analysis.py`、`test_findings.py`、`test_core.py`、`test_web_service.py`：工作台与本地分析流程。
+- `test_build.py`：版本一致性、页面资源打包、便携包与校验和生成、旧版便携包与 PyInstaller 中间文件清理。
+- `test_contest.py`、`test_attachments.py`、`test_puzzles.py`、`test_python_runner.py`、`test_question_source.py`、`test_table_analysis.py`、`test_findings.py`、`test_core.py`、`test_web_service.py`：工作台与本地分析流程；损坏索引/对话/草稿的隔离备份、配置损坏回退、缺少参数的 400。
 - `webview_smoke.py`：在真实桌面窗口中检查连线点击、节点日志、图布局引擎、回放、刷新保留视角、工作台抽屉与焦点隔离。

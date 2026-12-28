@@ -5,6 +5,9 @@ let quickSetup=false;
 function openEnv(){if(!$('env-dialog').open)$('env-dialog').showModal();}
 function closeEnv(){if($('env-dialog').open)$('env-dialog').close();}
 let workbenchReturnFocus=null;
+let aboutReturnFocus=null;
+function openAbout(){const modal=$('about');if(!modal||!modal.classList.contains('hidden'))return;aboutReturnFocus=document.activeElement;modal.classList.remove('hidden');modal.setAttribute('aria-hidden','false');$('about-close')?.focus();}
+function closeAbout(){const modal=$('about');if(!modal||modal.classList.contains('hidden'))return;modal.classList.add('hidden');modal.setAttribute('aria-hidden','true');const target=aboutReturnFocus&&aboutReturnFocus!==document.body?aboutReturnFocus:null;aboutReturnFocus=null;setTimeout(()=>target?.focus?.(),0);}
 function lockGraph(locked){
   const frame=$('graph');
   if(!frame)return;
@@ -18,6 +21,7 @@ function setWorkbench(open){
   if(open&&$('stage').classList.contains('hidden'))show('graph');
   if(open&&!wasOpen)workbenchReturnFocus=document.activeElement;
   drawer.classList.toggle('hidden',!open);
+  drawer.setAttribute('aria-hidden',String(!open));
   $('workbench-backdrop')?.classList.toggle('hidden',!open);
   lockGraph(open);
   const tab=$('workbench-tab');
@@ -58,7 +62,7 @@ function show(page,quick=false){
   if(page==='graph'){
     if(!$('contest').classList.contains('hidden'))contestPage.init();
     $('graph').contentWindow.dispatchEvent(new Event('resize'));
-  }else loadPreferences();
+  }else{loadPreferences();if(page==='settings'&&!quickSetup)loadStorageUsage();}
 }
 function backFromSettings(){if(quickSetup){$('key').value='';initialized=false;status();show('contest');return;}show('graph');}
 async function request(path,method='GET',body){const r=await fetch(path,{method,headers:{'Content-Type':'application/json','X-Cairn-Token':token},body:body===undefined?undefined:JSON.stringify(body)});const text=await r.text();let data={};if(text){try{data=JSON.parse(text);}catch(e){throw new Error(r.ok?'服务返回了无法解析的内容':'服务返回错误（HTTP '+r.status+'）');}}if(!r.ok){const detail=data&&data.detail;const message=typeof detail==='string'?detail:Array.isArray(detail)?detail.map(item=>item&&item.msg||String(item)).join('；'):'';throw new Error(message||'操作失败（HTTP '+r.status+'）');}return data;}
@@ -88,12 +92,40 @@ document.addEventListener('keydown',e=>{
   if(e.key!=='Escape')return;
   if(!$('shutdown-overlay').classList.contains('hidden')&&!$('shutdown-choices').classList.contains('hidden')){hideCloseDialog();return;}
   if($('env-dialog').open)return;
+  if(!$('about').classList.contains('hidden')){e.preventDefault();closeAbout();return;}
   const drawer=$('contest');
   if(!$('stage').classList.contains('hidden')&&!drawer.classList.contains('hidden')&&!drawer.querySelector('dialog[open]')){
     e.preventDefault();
     setWorkbench(false);
   }
 });
+let storageLoading=null;
+function formatBytes(n){if(!Number.isFinite(n)||n<=0)return '0 B';const units=['B','KB','MB','GB','TB'];let value=n,index=0;while(value>=1024&&index<units.length-1){value/=1024;index++;}return (index===0?String(Math.round(value)):value.toFixed(value>=100?0:value>=10?1:2))+' '+units[index];}
+function loadStorageUsage(force=false){
+  const box=$('storage-usage');if(!box)return Promise.resolve();
+  if(storageLoading&&!force)return storageLoading;
+  $('storage-total').textContent='正在统计…';
+  $('storage-refresh').disabled=true;
+  const job=(async()=>{try{
+    const data=await request('/desktop/storage');
+    box.replaceChildren(...(data.categories||[]).map(item=>{const row=document.createElement('div');row.className='status-line storage-row';const name=document.createElement('span');name.textContent=item.label;const value=document.createElement('span');value.textContent=formatBytes(item.bytes)+(item.files?` · ${item.files} 个文件`:'');row.append(name,value);return row;}));
+    $('storage-total').textContent=formatBytes(data.total_bytes)+(data.partial?'（部分）':'');
+    $('storage-partial').hidden=!data.partial;
+    const stale=data.stale_temp||{files:0,bytes:0};
+    const clean=$('storage-clean');
+    clean.disabled=!stale.files;
+    clean.textContent=stale.files?`清理过期临时项（${stale.files} 个 · ${formatBytes(stale.bytes)}）`:'清理过期临时项';
+    $('storage-temp-note').textContent=stale.files?`发现超过 24 小时的临时项 ${stale.files} 个（${formatBytes(stale.bytes)}），清理不会影响报告、对话与附件。`:'没有超过 24 小时的临时项。';
+  }catch(e){$('storage-total').textContent='统计失败';$('storage-temp-note').textContent=e.message;}finally{$('storage-refresh').disabled=false;storageLoading=null;}})();
+  storageLoading=job;return job;
+}
+async function cleanupStorage(){
+  const button=$('storage-clean');if(!button||button.disabled)return;
+  button.disabled=true;
+  try{const result=await request('/desktop/storage/cleanup','POST',{confirm:true});notify(`已清理 ${result.removed} 个过期临时项${result.bytes?`，释放 ${formatBytes(result.bytes)}`:''}${result.failed?`；${result.failed} 个无法删除`:''}。`);}
+  catch(e){notify(e.message,true);}
+  await loadStorageUsage(true);
+}
 window.addEventListener('DOMContentLoaded',()=>show('graph'));
 status();setInterval(()=>{if(!document.hidden)status();},3000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)status();});

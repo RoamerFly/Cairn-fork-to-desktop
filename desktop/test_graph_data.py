@@ -7,7 +7,9 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
-from graph_data import build_graph, layout_graph, project_folder, read_projects, read_runs, related_intents
+from graph_data import (
+    build_graph, layout_graph, project_folder, read_project_summaries, read_projects, read_runs, related_intents,
+)
 
 
 class GraphDataTests(unittest.TestCase):
@@ -62,6 +64,31 @@ class GraphDataTests(unittest.TestCase):
         positions, cycle = layout_graph({"a": {}, "b": {}}, [("a", "b"), ("b", "a")])
         self.assertTrue(cycle)
         self.assertEqual(set(positions), {"a", "b"})
+
+    def test_project_filter_and_summaries_only_read_requested_rows(self):
+        with closing(sqlite3.connect(self.db)) as conn:
+            conn.execute("INSERT INTO projects VALUES('p2','第二任务','active','2026-01-02T00:00:00Z')")
+            conn.executemany("INSERT INTO facts VALUES(?, 'p2', ?)", [("origin", "origin"), ("goal", "goal")])
+            conn.execute("INSERT INTO intents VALUES('j1','p2',NULL,'pending','test',NULL,'t3',NULL)")
+            conn.execute("INSERT INTO intents VALUES('j2','p2',NULL,'running','test','worker-1','t4',NULL)")
+            conn.execute("INSERT INTO hints VALUES('h1','p2','note','t5')")
+            conn.commit()
+        self.assertEqual([item["project"]["id"] for item in read_projects(self.db)], ["p2", "p1"])
+        only = read_projects(self.db, "p1")
+        self.assertEqual(len(only), 1)
+        self.assertEqual(only[0]["project"]["id"], "p1")
+        self.assertEqual(len(only[0]["facts"]), 4)
+        self.assertEqual(only[0]["intents"][2]["from"], ["f1", "f2"])
+        self.assertEqual(read_projects(self.db, "missing"), [])
+        summaries = {row["id"]: row for row in read_project_summaries(self.db)}
+        self.assertEqual(summaries["p1"]["fact_count"], 4)
+        self.assertEqual(summaries["p1"]["intent_count"], 3)
+        self.assertEqual(summaries["p1"]["working_intent_count"], 0)
+        self.assertEqual(summaries["p2"]["fact_count"], 2)
+        self.assertEqual(summaries["p2"]["intent_count"], 2)
+        self.assertEqual(summaries["p2"]["hint_count"], 1)
+        self.assertEqual(summaries["p2"]["working_intent_count"], 1)
+        self.assertEqual(summaries["p2"]["unclaimed_intent_count"], 1)
 
     def test_records_keep_explicit_node_link_and_reject_path_traversal(self):
         folder = project_folder(self.root, "p1") / "workspace" / ".cairn" / "runs"

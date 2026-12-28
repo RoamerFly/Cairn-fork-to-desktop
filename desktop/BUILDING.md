@@ -49,7 +49,7 @@ Get-FileHash -Algorithm SHA256 desktop\dist_windows\CairnDesktop.exe
 python -m zipfile --test desktop\dist_windows\CairnDesktop-<版本>-便携版.zip
 ```
 
-PyInstaller 会在 `desktop\build\` 下留下 `pyinstaller\` 中间目录与 `CairnDesktop.spec`，属于可重新生成的构建残留，不进入版本库（`desktop\build\` 已忽略）；需要清理时可直接删除或移出工程。
+构建成功后会自动清理本次生成的 `desktop\build\pyinstaller\` 中间目录与 `desktop\build\CairnDesktop.spec`，并移除 `dist_windows\` 中旧版本的 `CairnDesktop-*-便携版.zip`，避免与新产物混淆；需要保留中间文件排查打包问题时给 `build.py` 加上 `--keep-work`。构建失败时不会自动清理，便于检查日志。所有残留都是可重新生成的，不进入版本库（`desktop\build\` 已忽略）。
 
 运行包保留原项目 `LICENSE`，构建时收集第三方依赖声明至 `app/licenses/THIRD_PARTY_NOTICES.txt`，并在可用时保留 Python 许可证。原图脚本仍使用仓库自带的资源，不依赖在线 CDN。
 

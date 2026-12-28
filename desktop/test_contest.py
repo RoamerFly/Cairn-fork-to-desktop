@@ -614,3 +614,40 @@ class ContestTests(unittest.TestCase):
                      dict(action="verdict",state="通过",proof_kind="bad",screenshot=photo)]:
             with self.assertRaises(ValueError):
                 self.call(id=q,**args)
+
+    def test_damaged_index_and_question_are_quarantined(self):
+        self.book.index.parent.mkdir(parents=True, exist_ok=True)
+        self.book.index.write_text("{broken", encoding="utf-8")
+        state = self.book.state
+        self.assertEqual(state["active"], "legacy")
+        backups = list(self.book.index.parent.glob("index.json.corrupt-*"))
+        self.assertEqual(len(backups), 1)
+        self.assertEqual(json.loads(self.book.index.read_text(encoding="utf-8"))["active"], "legacy")
+        ident = "a" * 32
+        (self.book.root / f"{ident}.json").write_text("{broken", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "对话记录已损坏"):
+            self.book.read(ident)
+        self.assertEqual(len(list(self.book.root.glob(f"{ident}.json.corrupt-*"))), 1)
+        self.assertEqual(self.book.questions("legacy"), [])
+        # Listing skips damaged files without blocking the rest of the notebook.
+        self.book.root.mkdir(parents=True, exist_ok=True)
+        (self.book.root / ("b" * 32 + ".json")).write_text("{broken", encoding="utf-8")
+        self.assertEqual(self.book.questions("legacy"), [])
+        self.assertEqual(len(list(self.book.root.glob(("b" * 32) + ".json.corrupt-*"))), 1)
+
+    def test_damaged_report_draft_falls_back_and_is_backed_up(self):
+        q = self.call("create", title="练习")
+        ident = q["id"]
+        path = self.book.report_path(ident)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("{broken", encoding="utf-8")
+        draft = self.call("report_read", id=ident)
+        self.assertEqual(draft["revision"], 0)
+        self.assertEqual(draft["sections"], [""] * 4)
+        self.assertEqual(len(list(path.parent.glob(f"{ident}.json.corrupt-*"))), 1)
+
+    def test_missing_action_and_id_are_client_errors(self):
+        with self.assertRaisesRegex(ValueError, "缺少工作台操作名称"):
+            self.book.handle({}, "test-secret", "deepseek-flash")
+        with self.assertRaisesRegex(ValueError, "缺少对话编号"):
+            self.book.handle({"action": "read"}, "test-secret", "deepseek-flash")

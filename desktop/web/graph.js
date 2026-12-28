@@ -49,15 +49,18 @@ window.cairnApp = function () {
       return fact.id === 'origin' ? '起点' : fact.id === 'goal' ? '目标' : factLabel.call(this, fact);
     },
     async init() {
-      this.localPrefs.layout_mode = 'klay_tb';
-      this.sidePanelWidth = 390;
       try {
-        const preferences = await (await fetch('/desktop/preferences')).json();
-        if (preferences.layout_mode) {
-          localStorage.setItem('cairn.localPrefs', JSON.stringify(preferences));
-          localStorage.setItem('cairn.sidePanelWidth', String(preferences.sidePanelWidth));
+        const response = await fetch('/desktop/preferences');
+        if (response.ok) {
+          const preferences = await response.json();
+          if (preferences.layout_mode) {
+            localStorage.setItem('cairn.localPrefs', JSON.stringify(preferences));
+            if (Number.isFinite(Number(preferences.sidePanelWidth))) {
+              localStorage.setItem('cairn.sidePanelWidth', String(preferences.sidePanelWidth));
+            }
+          }
         }
-      } catch(e) { console.warn('读取界面偏好失败', e); }
+      } catch(e) { console.warn('读取界面偏好失败，沿用本地偏好', e); }
       await init.call(this);
       window.desktopGraphApp = this;
       this.hasLastAuthorized = this.lastAuthorized().length > 0;

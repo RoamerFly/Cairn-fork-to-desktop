@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 from zipfile import ZipFile
 
-from core import ensure_runtime, find_docker_desktop
+from core import ensure_runtime, find_docker_desktop, load_saved_settings
 
 
 class DockerDesktopLocationTests(unittest.TestCase):
@@ -33,6 +33,20 @@ class DockerDesktopLocationTests(unittest.TestCase):
                  patch("winreg.OpenKey", side_effect=FileNotFoundError), \
                  patch("core.shutil.which", return_value=str(cli)):
                 self.assertEqual(find_docker_desktop(), executable)
+
+
+class SavedSettingsTests(unittest.TestCase):
+    def test_damaged_fields_fall_back_without_crashing_startup(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "dispatch.yaml"
+            path.write_text('OPENAI_API_KEY: "sk-valid"\nCODEX_MODEL: deepseek-unknown\nruntime: [\n',
+                            encoding="utf-8")
+            self.assertEqual(load_saved_settings(path), ("sk-valid", "deepseek-flash"))
+            path.write_text('OPENAI_API_KEY: not-json\nCODEX_MODEL: "deepseek-v4-pro"\n', encoding="utf-8")
+            self.assertEqual(load_saved_settings(path), ("", "deepseek-v4-pro"))
+            path.write_bytes(b"\xff\xfe\x00broken")
+            self.assertEqual(load_saved_settings(path), ("", "deepseek-flash"))
+            self.assertEqual(load_saved_settings(Path(root) / "missing.yaml"), ("", "deepseek-flash"))
 
 
 class RuntimeUpdateTests(unittest.TestCase):

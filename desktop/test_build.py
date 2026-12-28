@@ -45,6 +45,24 @@ class PackagingTests(unittest.TestCase):
             self.assertEqual(digest, hashlib.sha256((dist / "CairnDesktop.exe").read_bytes()).hexdigest())
             self.assertTrue(any(line.endswith("  " + archive.name) for line in lines[1:]))
 
+    def test_stale_portables_and_pyinstaller_intermediates_are_cleaned(self):
+        with tempfile.TemporaryDirectory() as root:
+            dist = Path(root) / "dist"
+            build_dir = Path(root) / "build"
+            dist.mkdir()
+            build_dir.mkdir()
+            (dist / "CairnDesktop-0.9.0-便携版.zip").write_bytes(b"old")
+            (dist / "CairnDesktop-1.0.0-便携版.zip").write_bytes(b"new")
+            (dist / "CairnDesktop.exe").write_bytes(b"exe")
+            removed = build.remove_stale_portables(dist, "CairnDesktop-1.0.0-便携版.zip")
+            self.assertEqual(removed, ["CairnDesktop-0.9.0-便携版.zip"])
+            self.assertTrue((dist / "CairnDesktop-1.0.0-便携版.zip").exists())
+            work = build_dir / "pyinstaller" / "sub"
+            work.mkdir(parents=True)
+            (build_dir / "CairnDesktop.spec").write_text("x", encoding="utf-8")
+            self.assertEqual(sorted(build.clean_build_work(build_dir)), ["CairnDesktop.spec", "pyinstaller"])
+            self.assertEqual(build.clean_build_work(build_dir), [])
+
     def test_portable_archive_requires_python_runtime(self):
         with tempfile.TemporaryDirectory() as root:
             dist = Path(root)

@@ -142,13 +142,15 @@ python capture_run.py --out runs.json --title "示例任务" --source https://ex
 
 顶部“设置”页集中管理 DeepSeek 密钥、模型、任务输出语言、图布局、人工操作名称、详情面板宽度和本机存储入口。密钥留空时复用已保存配置，不回传到页面；图偏好保存后立即应用。模型与语言保存后需通过“构建并启动”重新启动服务，运行中的任务请先完成或停止。
 
+设置页的“执行环境与本机存储”会统计对话附件、任务报告、配置数据库、日志、界面缓存与运行环境的占用，并列出超过 24 小时的过期临时项。可点击“刷新占用”重新统计，或点击“清理过期临时项”安全删除应用自身的临时文件；报告、对话、附件与项目输出不会被清理。若 `dispatch.yaml` 被手工改坏或对话索引/草稿文件损坏，程序会回退到默认设置或把损坏文件改名备份为 `*.corrupt-*` 后继续运行，不会阻止启动。
+
 “运行日志”区域的“复制日志”按钮可将当前日志复制到剪贴板，也支持鼠标选择后按 Ctrl+C。首次关闭窗口会显示与主界面一致的确认弹窗，可退出并停止服务、最小化到系统托盘或继续使用；复选框可记住所选行为。设置页可以查看、更改关闭行为，托盘菜单支持恢复和退出。再次打开 EXE 会唤回已经隐藏到托盘的单实例窗口。退出时会显示停止进度；若服务停止失败，可查看错误并选择立即退出。任务图的“执行记录”页按阶段、行动和任务累计显示 Agent CLI 报告的输入、输出与总 Token，并将原始用量写入 EXE 同级任务目录的阶段 `task.json`。如果执行器没有报告用量，则显示“未提供”；历史记录也不会被估算补写。重新启动时会检查 API 与 Compose 服务状态，避免对已运行的服务再次构建启动；服务与 Compose 都已停止时，“停止服务”按钮不可点击。
 
 桌面模板默认 `runtime.output_language: zh-CN`。Dispatcher 对初始化、规划、探索和收尾五类提示词追加输出语言要求，事实说明、行动描述、总结及报告使用简体中文；JSON 字段、命令、标识符及原始证据保留原文。可选择 English 或跟随原提示词，核心配置未指定语言时沿用旧行为。历史任务的数据库与报告不会自动改写，第三方工具原始日志也不会强制翻译。
 
 ### 数据目录与阶段归档
 
-首次启动时，EXE 同级会自动创建 `CairnDesktopData`：`app` 保存解压的运行文件，`data` 保存配置与 SQLite 数据库，`output/<项目 ID>/workspace` 保存 Agent 的工作文件，`output/<项目 ID>/codex` 保存 Codex 会话。DeepSeek API Key 以明文保存在 `CairnDesktopData\data\dispatch.yaml`，不会被打包进 EXE。设置页不回传已保存密钥；输入框留空会复用本机配置。`data/ui.json` 保存图布局和面板宽度，`data/webview` 保存浏览器运行数据。旧版 `%LOCALAPPDATA%\CairnDesktop` 的配置和数据库会复制到新目录，旧文件保留。请把 EXE 放在可写目录；复制 EXE 时连同 `CairnDesktopData` 一起复制即可迁移状态。可用 `CAIRN_DESKTOP_STORAGE_ROOT` 覆盖存储根目录。Cairn API 服务仅监听 `127.0.0.1:8000`；桌面 UI 使用独立的随机本地端口，只绑定回环地址。
+首次启动时，EXE 同级会自动创建 `CairnDesktopData`：`app` 保存解压的运行文件，`data` 保存配置与 SQLite 数据库，`output/<项目 ID>/workspace` 保存 Agent 的工作文件，`output/<项目 ID>/codex` 保存 Codex 会话。DeepSeek API Key 以明文保存在 `CairnDesktopData\data\dispatch.yaml`，不会被打包进 EXE。设置页不回传已保存密钥；输入框留空会复用本机配置。`data/ui.json` 保存图布局和面板宽度，`data/webview` 保存浏览器运行数据。旧版 `%LOCALAPPDATA%\CairnDesktop` 的配置和数据库会复制到新目录，旧文件保留。请把 EXE 放在可写目录；复制 EXE 时连同 `CairnDesktopData` 一起复制即可迁移状态。可用 `CAIRN_DESKTOP_STORAGE_ROOT` 覆盖存储根目录。Cairn API 服务仅监听 `127.0.0.1:8000`；桌面 UI 使用独立的随机本地端口，只绑定回环地址。界面静态资源使用 ETag 缓存（`no-cache` 校验），页面与接口响应保持 `no-store`。
 
 每个 Worker 阶段结束后，原始输出和任务参数保存在 `workspace/.cairn/runs/<阶段-ID>/`；推理阶段的图快照保存在 `workspace/.cairn/prompts/`。Agent 主动生成的报告、请求记录等保存在工作目录中。“运行环境”弹窗的“打开任务文件”和节点“执行记录”页都可打开任务文件。即使 Worker 容器被删除，挂载目录中的文件也会保留；Codex 会话文件在运行过程中持续写入。旧版未挂载目录的 Worker 文件仍在旧 Docker 容器内，需要另外导出，它们不会随数据库自动迁移。
 

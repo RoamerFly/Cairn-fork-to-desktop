@@ -179,7 +179,7 @@ def install_window_lifecycle(window, host, icon_path: Path) -> None:
         tray = NotifyIcon()
         icon = Icon(str(icon_path))
         tray.Icon = icon
-        tray.Text = "Cairn 桌面控制中心"
+        tray.Text = "Cairn 桌面版"
         menu = ContextMenuStrip()
         restore = ToolStripMenuItem("打开 Cairn")
         exit_item = ToolStripMenuItem("退出并停止服务")

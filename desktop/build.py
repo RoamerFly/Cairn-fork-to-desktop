@@ -92,6 +92,30 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def remove_stale_portables(dist: Path, current_name: str) -> list[str]:
+    """Delete portable archives from older versions so dist stays unambiguous."""
+    removed = []
+    for path in sorted(dist.glob("CairnDesktop-*-便携版.zip")):
+        if path.name != current_name:
+            path.unlink(missing_ok=True)
+            removed.append(path.name)
+    return removed
+
+
+def clean_build_work(build_dir: Path) -> list[str]:
+    """Remove PyInstaller intermediates after a successful build."""
+    removed = []
+    work = build_dir / "pyinstaller"
+    if work.exists():
+        shutil.rmtree(work, ignore_errors=True)
+        removed.append(work.name)
+    spec = build_dir / "CairnDesktop.spec"
+    if spec.exists():
+        spec.unlink(missing_ok=True)
+        removed.append(spec.name)
+    return removed
+
+
 def write_checksums(dist: Path, names: list[str]) -> Path:
     target = dist / "SHA256SUMS.txt"
     lines = [f"{sha256_file(dist / name)}  {name}" for name in names if (dist / name).is_file()]
@@ -117,7 +141,12 @@ def build_portable(dist: Path, current: str) -> Path:
     return archive_path
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
+    args = list(sys.argv[1:] if argv is None else argv)
+    unknown = [item for item in args if item != "--keep-work"]
+    if unknown:
+        raise SystemExit("未知参数：" + " ".join(unknown) + "（可用参数：--keep-work）")
+    keep_work = "--keep-work" in args
     if sys.platform != "win32":
         raise SystemExit("Build the Windows EXE on Windows.")
     current = verify_version_resources()
@@ -173,7 +202,16 @@ def main() -> None:
     shutil.copytree(PORTABLE_RUNTIME, DIST_PATH / "python", dirs_exist_ok=True,
                     ignore=shutil.ignore_patterns(*IGNORED_RUNTIME))
     portable = build_portable(DIST_PATH, current)
+    stale = remove_stale_portables(DIST_PATH, portable.name)
     checksums = write_checksums(DIST_PATH, ["CairnDesktop.exe", "capture_run.py", portable.name])
+    if stale:
+        print("已移除旧版便携包：" + "、".join(stale))
+    if keep_work:
+        print("已保留构建中间文件：" + str(payload.parent / "pyinstaller"))
+    else:
+        removed = clean_build_work(payload.parent)
+        if removed:
+            print("已清理构建中间文件：" + "、".join(removed))
     print(DIST_PATH / "CairnDesktop.exe")
     print(portable)
     print(checksums)

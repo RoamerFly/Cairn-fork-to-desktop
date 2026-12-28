@@ -16,7 +16,7 @@ from pathlib import Path
 from zipfile import ZipFile
 
 
-APP_TITLE = "Cairn 桌面控制中心"
+APP_TITLE = "Cairn 桌面版"
 WORKER_IMAGE = "ghcr.io/oritera/cairn-worker-container@sha256:d90d40b7c634b8d5dc9464e04b863a185b9efe964ffd2b246f6e5cbc2a2ef053"
 SERVER_URL = "http://127.0.0.1:8000"
 PLACEHOLDER = "REPLACE_WITH_YOUR_DEEPSEEK_API_KEY"
@@ -134,16 +134,29 @@ def make_config(template: str, api_key: str, model: str) -> str:
 
 
 def load_saved_settings(path: Path) -> tuple[str, str]:
-    if not path.exists():
-        return "", "deepseek-flash"
+    """Read key/model from a possibly hand-edited or damaged config."""
     key = ""
     model = "deepseek-flash"
-    for line in path.read_text(encoding="utf-8").splitlines():
+    try:
+        content = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return key, model
+    for line in content.splitlines():
         stripped = line.strip()
         if stripped.startswith("OPENAI_API_KEY:"):
-            key = json.loads(stripped.split(":", 1)[1].strip())
+            try:
+                value = json.loads(stripped.split(":", 1)[1].strip())
+            except (ValueError, TypeError):
+                continue
+            if isinstance(value, str):
+                key = value
         elif stripped.startswith("CODEX_MODEL:"):
-            model = json.loads(stripped.split(":", 1)[1].strip())
+            try:
+                value = json.loads(stripped.split(":", 1)[1].strip())
+            except (ValueError, TypeError):
+                continue
+            if value in {"deepseek-flash", "deepseek-v4-pro"}:
+                model = value
     return key, model
 
 

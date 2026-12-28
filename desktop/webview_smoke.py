@@ -89,6 +89,7 @@ def main():
         try:
             wait_for(f"!!document.getElementById('graph')?.contentWindow?.desktopGraphApp")
             wait_for("initialized")
+            assert js("document.title") == "Cairn 桌面版"
             screen = __import__('webview').screens[0]
             bounds = window.native.Bounds
             assert abs((bounds.Left + bounds.Width / 2) - (screen.physical_x + screen.physical_width / 2)) < 110, f"horizontal: bounds={bounds}, screen={screen}"
@@ -138,12 +139,20 @@ def main():
                 wait_for("document.getElementById('settings').classList.contains('hidden') && !document.getElementById('contest').classList.contains('hidden')")
                 js("toggleWorkbench(false); true")
                 wait_for("document.getElementById('contest').classList.contains('hidden')")
+                js("show('settings'); true")
+                wait_for("!document.getElementById('settings').classList.contains('hidden')")
+                wait_for("document.getElementById('storage-total').textContent !== '正在读取…' && document.getElementById('storage-total').textContent !== '正在统计…'")
+                assert js("document.querySelectorAll('#storage-usage .storage-row').length >= 5")
+                assert js("typeof loadStorageUsage === 'function' && typeof cleanupStorage === 'function'")
+                js("show('graph'); true")
+                wait_for("!document.getElementById('stage').classList.contains('hidden')")
             # Workbench drawer and WP entry live inside the task graph page.
             js("toggleWorkbench(true); true")
             wait_for("!document.getElementById('contest').classList.contains('hidden') && document.getElementById('contest-session').options.length > 0")
             wait_for("document.getElementById('contest-clock') !== null")
             assert js("document.getElementById('workbench-tab').getAttribute('aria-pressed')") == 'true'
             assert js("document.getElementById('graph').inert === true && document.getElementById('graph').getAttribute('aria-hidden') === 'true'")
+            assert js("document.getElementById('contest').getAttribute('role') === 'dialog' && document.getElementById('contest').getAttribute('aria-hidden') === 'false'")
             time.sleep(0.6)
             from System import Action
             from System.IO import FileStream, FileMode
@@ -171,10 +180,16 @@ def main():
                 js("document.getElementById('contest-writer').close(); toggleWorkbench(false); true")
             wait_for("document.getElementById('contest').classList.contains('hidden')")
             assert js("document.getElementById('graph').inert === false && !document.getElementById('graph').hasAttribute('aria-hidden')")
+            assert js("document.getElementById('contest').getAttribute('aria-hidden') === 'true'")
             js("openEnv(); true")
             wait_for("document.getElementById('env-dialog').open")
             js("closeEnv(); true")
             wait_for("!document.getElementById('env-dialog').open")
+            js("openAbout(); true")
+            wait_for("!document.getElementById('about').classList.contains('hidden')")
+            wait_for("document.activeElement?.id === 'about-close'")
+            js("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})); true")
+            wait_for("document.getElementById('about').classList.contains('hidden')")
             js("show('graph')")
             projects = host.summaries()
             assert projects, "No historical projects to display"

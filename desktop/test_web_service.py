@@ -54,6 +54,27 @@ class DesktopServiceTests(unittest.TestCase):
         self.service.save({"output_language": "zh-CN"})
         self.assertEqual(DesktopService().output_language, "zh-CN")
 
+    def test_corrupt_config_falls_back_and_can_be_saved_again(self):
+        settings = data_root() / "dispatch.yaml"
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        settings.write_text("runtime: [unclosed\nOPENAI_API_KEY: not-json\n", encoding="utf-8")
+        restored = DesktopService()
+        self.assertEqual(restored.output_language, "zh-CN")
+        self.assertFalse(restored.status()["key_configured"])
+        self.assertTrue(any("配置文件无法解析" in line for line in restored.logs))
+        restored.save({"api_key": "sk-fixture-secret", "model": "deepseek-flash"})
+        rewritten = DesktopService()
+        self.assertTrue(rewritten.status()["key_configured"])
+        self.assertEqual(rewritten.status()["output_language"], "zh-CN")
+
+    def test_open_project_and_run_require_ids(self):
+        with self.assertRaisesRegex(ValueError, "project_id"):
+            self.service.action("open_project", {})
+        with self.assertRaisesRegex(ValueError, "project_id"):
+            self.service.action("open_run", {"record_id": "explore-1"})
+        with self.assertRaisesRegex(ValueError, "record_id"):
+            self.service.action("open_run", {"project_id": "proj_001"})
+
     def test_start_reuses_image_and_only_pulls_if_missing(self):
         body = {"api_key": "sk-fixture-secret", "model": "deepseek-flash"}
         checks = [0]

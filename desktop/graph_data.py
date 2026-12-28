@@ -17,30 +17,78 @@ def read_projects(database: Path, project_id: str | None = None) -> list[dict]:
     with closing(sqlite3.connect(uri, uri=True, timeout=5)) as conn:
         conn.row_factory = sqlite3.Row
         conn.execute("BEGIN")
-        rows = conn.execute("SELECT * FROM projects ORDER BY created_at DESC").fetchall()
-        projects = []
-        for row in rows:
-            if project_id is not None and row["id"] != project_id:
-                continue
-            project = dict(row)
-            pid = project["id"]
-            facts = [dict(item) for item in conn.execute(
-                "SELECT id, description FROM facts WHERE project_id = ? ORDER BY rowid", (pid,)
-            )]
-            intents = []
-            for item in conn.execute("SELECT * FROM intents WHERE project_id = ? ORDER BY created_at, id", (pid,)):
-                intent = dict(item)
-                intent["to"] = intent.pop("to_fact_id")
-                intent["from"] = [source[0] for source in conn.execute(
-                    "SELECT fact_id FROM intent_sources WHERE project_id = ? AND intent_id = ? ORDER BY rowid",
-                    (pid, intent["id"]),
-                )]
-                intents.append(intent)
-            hints = [dict(item) for item in conn.execute(
-                "SELECT * FROM hints WHERE project_id = ? ORDER BY created_at", (pid,)
-            )]
-            projects.append({"project": project, "facts": facts, "intents": intents, "hints": hints})
-        return projects
+        if project_id is None:
+            project_rows = conn.execute("SELECT * FROM projects ORDER BY created_at DESC").fetchall()
+        else:
+            project_rows = conn.execute(
+                "SELECT * FROM projects WHERE id = ? ORDER BY created_at DESC", (project_id,)
+            ).fetchall()
+        if not project_rows:
+            return []
+        if project_id is None:
+            fact_rows = conn.execute("SELECT project_id, id, description FROM facts ORDER BY rowid").fetchall()
+            intent_rows = conn.execute("SELECT * FROM intents ORDER BY created_at, id").fetchall()
+            source_rows = conn.execute(
+                "SELECT project_id, intent_id, fact_id FROM intent_sources ORDER BY rowid").fetchall()
+            hint_rows = conn.execute("SELECT * FROM hints ORDER BY created_at").fetchall()
+        else:
+            fact_rows = conn.execute(
+                "SELECT project_id, id, description FROM facts WHERE project_id = ? ORDER BY rowid", (project_id,)
+            ).fetchall()
+            intent_rows = conn.execute(
+                "SELECT * FROM intents WHERE project_id = ? ORDER BY created_at, id", (project_id,)
+            ).fetchall()
+            source_rows = conn.execute(
+                "SELECT project_id, intent_id, fact_id FROM intent_sources WHERE project_id = ? ORDER BY rowid",
+                (project_id,),
+            ).fetchall()
+            hint_rows = conn.execute(
+                "SELECT * FROM hints WHERE project_id = ? ORDER BY created_at", (project_id,)
+            ).fetchall()
+        facts = defaultdict(list)
+        for row in fact_rows:
+            facts[row["project_id"]].append({"id": row["id"], "description": row["description"]})
+        sources = defaultdict(list)
+        for row in source_rows:
+            sources[(row["project_id"], row["intent_id"])].append(row["fact_id"])
+        intents = defaultdict(list)
+        for row in intent_rows:
+            intent = dict(row)
+            intent["to"] = intent.pop("to_fact_id")
+            intent["from"] = list(sources.get((row["project_id"], row["id"]), []))
+            intents[row["project_id"]].append(intent)
+        hints = defaultdict(list)
+        for row in hint_rows:
+            hints[row["project_id"]].append(dict(row))
+        return [{"project": dict(row), "facts": facts[row["id"]],
+                 "intents": intents[row["id"]], "hints": hints[row["id"]]}
+                for row in project_rows]
+
+
+def read_project_summaries(database: Path) -> list[dict]:
+    """Project rows with aggregate counts, without loading every fact and intent."""
+    if not database.is_file():
+        return []
+    uri = database.resolve().as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(uri, uri=True, timeout=5)) as conn:
+        conn.row_factory = sqlite3.Row
+        try:
+            conn.execute("BEGIN")
+            rows = conn.execute("""
+                SELECT p.*,
+                  (SELECT COUNT(*) FROM facts f WHERE f.project_id = p.id) AS fact_count,
+                  (SELECT COUNT(*) FROM intents i WHERE i.project_id = p.id) AS intent_count,
+                  (SELECT COUNT(*) FROM hints h WHERE h.project_id = p.id) AS hint_count,
+                  (SELECT COUNT(*) FROM intents i WHERE i.project_id = p.id
+                     AND COALESCE(i.worker, '') <> '' AND COALESCE(i.to_fact_id, '') = '') AS working_intent_count,
+                  (SELECT COUNT(*) FROM intents i WHERE i.project_id = p.id
+                     AND COALESCE(i.worker, '') = '' AND COALESCE(i.to_fact_id, '') = '') AS unclaimed_intent_count
+                FROM projects p ORDER BY p.created_at DESC
+            """).fetchall()
+            return [dict(row) for row in rows]
+        except sqlite3.Error:
+            # Older or partially created databases still fall back to the simple list.
+            return [dict(row) for row in conn.execute("SELECT * FROM projects ORDER BY created_at DESC")]
 
 
 def build_graph(detail: dict) -> tuple[dict[str, dict], list[tuple[str, str]]]:

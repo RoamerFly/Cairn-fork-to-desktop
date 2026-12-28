@@ -33,14 +33,31 @@ class DesktopService:
         self.cancel_requested = threading.Event()
         self.command_process = None
         self.log_revision = 0
-        self.key, self.model = load_saved_settings(data_root() / "dispatch.yaml")
         settings = data_root() / "dispatch.yaml"
-        saved = yaml.safe_load(settings.read_text(encoding="utf-8")) if settings.is_file() else {}
-        self.output_language = (saved or {}).get("runtime", {}).get("output_language", "zh-CN")
+        self.key, self.model = load_saved_settings(settings)
+        config_warning = ""
+        saved = {}
+        if settings.is_file():
+            try:
+                loaded = yaml.safe_load(settings.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    saved = loaded
+                elif loaded is not None:
+                    config_warning = "配置文件格式异常，已按默认设置继续运行；保存设置后会重写该文件。"
+            except (OSError, UnicodeDecodeError, yaml.YAMLError):
+                config_warning = "配置文件无法解析，已按默认设置继续运行；保存设置后会重写该文件。"
+        runtime = saved.get("runtime") if isinstance(saved, dict) else None
+        language = runtime.get("output_language") if isinstance(runtime, dict) else None
+        self.output_language = language if language in {"auto", "zh-CN", "en"} else "zh-CN"
         self.log_path = storage_root() / "logs" / "desktop.log"
         if self.log_path.is_file():
-            for line in self.log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-2000:]:
-                self.logs.append(line)
+            try:
+                for line in self.log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-2000:]:
+                    self.logs.append(line)
+            except OSError:
+                pass
+        if config_warning:
+            self.log("警告：" + config_warning)
         self.log(f"数据目录：{storage_root()}")
 
     def log(self, message):
@@ -79,10 +96,16 @@ class DesktopService:
         if name in {"open_output", "open_storage", "open_project", "open_run"}:
             folder = storage_root() if name == "open_storage" else output_root()
             if name in {"open_project", "open_run"}:
-                folder = project_folder(folder, body["project_id"])
+                project_id = body.get("project_id")
+                if not isinstance(project_id, str) or not project_id.strip():
+                    raise ValueError("缺少项目编号（project_id）")
+                folder = project_folder(folder, project_id)
             if name == "open_run":
-                record = next((item for item in read_runs(output_root(), body["project_id"])
-                               if os.path.basename(item["directory"]) == body["record_id"]), None)
+                record_id = body.get("record_id")
+                if not isinstance(record_id, str) or not record_id.strip():
+                    raise ValueError("缺少阶段记录编号（record_id）")
+                record = next((item for item in read_runs(output_root(), project_id)
+                               if os.path.basename(item["directory"]) == record_id), None)
                 if not record:
                     raise ValueError("阶段记录不存在")
                 folder = Path(record["directory"])

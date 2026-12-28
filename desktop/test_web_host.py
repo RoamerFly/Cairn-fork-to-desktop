@@ -460,6 +460,88 @@ class WebHostTests(unittest.TestCase):
             urllib.request.urlopen(request)
         self.assertEqual(denied.exception.code, 403)
 
+    def test_static_assets_support_etag_while_pages_stay_uncached(self):
+        import http.client
+        connection = http.client.HTTPConnection("127.0.0.1", self.host.server.server_port, timeout=5)
+        try:
+            connection.request("GET", "/desktop-assets/shell.css")
+            first = connection.getresponse()
+            first.read()
+            self.assertEqual(first.status, 200)
+            self.assertIn("no-cache", first.getheader("Cache-Control"))
+            etag = first.getheader("ETag")
+            self.assertTrue(etag)
+            connection.request("GET", "/desktop-assets/shell.css", headers={"If-None-Match": etag})
+            second = connection.getresponse()
+            second.read()
+            self.assertEqual(second.status, 304)
+            self.assertEqual(second.getheader("ETag"), etag)
+        finally:
+            connection.close()
+        with urllib.request.urlopen(self.host.url + "/graph") as response:
+            self.assertEqual(response.headers.get("Cache-Control"), "no-store")
+
+    def test_missing_action_fields_report_explicit_client_errors(self):
+        headers = {"X-Cairn-Token": self.host.token, "Origin": self.host.url, "Content-Type": "application/json"}
+        cases = (
+            ("/desktop/action", b"{}", "缺少操作名称"),
+            ("/desktop/action", json.dumps({"action": "open_project"}).encode(), "project_id"),
+            ("/desktop/contest", b"{}", "缺少工作台操作名称"),
+            ("/desktop/projects/p1/authorized", b"{}", "directories"),
+        )
+        for path, body, message in cases:
+            request = urllib.request.Request(self.host.url + path, data=body, headers=headers)
+            with self.assertRaises(urllib.error.HTTPError) as error:
+                urllib.request.urlopen(request)
+            self.assertEqual(error.exception.code, 400, path)
+            self.assertIn(message, error.exception.read().decode(), path)
+
+    def test_corrupt_contest_index_self_heals_and_corrupt_chat_is_explained(self):
+        sessions = self.fixture.root / "data" / "contest" / "sessions"
+        sessions.mkdir(parents=True, exist_ok=True)
+        index = sessions / "index.json"
+        index.write_text("{broken", encoding="utf-8")
+        headers = {"X-Cairn-Token": self.host.token, "Origin": self.host.url, "Content-Type": "application/json"}
+        request = urllib.request.Request(self.host.url + "/desktop/contest",
+            data=json.dumps({"action": "sessions"}).encode(), headers=headers)
+        with urllib.request.urlopen(request) as response:
+            data = json.load(response)
+        self.assertEqual(data["active"], "legacy")
+        self.assertEqual(len(list(sessions.glob("index.json.corrupt-*"))), 1)
+        ident = "b" * 32
+        (self.fixture.root / "data" / "contest" / f"{ident}.json").write_text("{broken", encoding="utf-8")
+        request = urllib.request.Request(self.host.url + "/desktop/contest",
+            data=json.dumps({"action": "read", "id": ident}).encode(), headers=headers)
+        with self.assertRaises(urllib.error.HTTPError) as damaged:
+            urllib.request.urlopen(request)
+        self.assertEqual(damaged.exception.code, 400)
+        message = json.loads(damaged.exception.read().decode())["detail"]
+        self.assertIn("对话记录已损坏", message)
+        self.assertNotIn("不是有效的 JSON", message)
+
+    def test_storage_usage_and_confirmed_safe_cleanup(self):
+        import time
+        stale = self.fixture.root / "data" / "ui.tmp"
+        stale.parent.mkdir(parents=True, exist_ok=True)
+        stale.write_bytes(b"x" * 10)
+        old = time.time() - 48 * 3600
+        os.utime(stale, (old, old))
+        usage = json.loads(self.get("/desktop/storage"))
+        self.assertGreaterEqual(usage["total_bytes"], 10)
+        self.assertEqual(usage["stale_temp"]["files"], 1)
+        headers = {"X-Cairn-Token": self.host.token, "Origin": self.host.url, "Content-Type": "application/json"}
+        unconfirmed = urllib.request.Request(self.host.url + "/desktop/storage/cleanup", data=b"{}", headers=headers)
+        with self.assertRaises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(unconfirmed)
+        self.assertEqual(error.exception.code, 400)
+        self.assertTrue(stale.exists())
+        request = urllib.request.Request(self.host.url + "/desktop/storage/cleanup",
+            data=json.dumps({"confirm": True}).encode(), headers=headers)
+        with urllib.request.urlopen(request) as response:
+            result = json.load(response)
+        self.assertEqual(result["removed"], 1)
+        self.assertFalse(stale.exists())
+
 
 if __name__ == "__main__":
     unittest.main()
