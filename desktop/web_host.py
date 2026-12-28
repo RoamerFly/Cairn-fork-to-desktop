@@ -1,6 +1,7 @@
 """Loopback-only host for the upstream graph UI and read-only offline history."""
 
 import json
+import math
 import mimetypes
 import re
 import os
@@ -32,6 +33,8 @@ WEB = Path(__file__).resolve().parent / "web"
 ASSETS = Path(__file__).resolve().parent / "assets"
 PREFERENCE_DEFAULTS = {"layout_mode": "klay_tb", "actor_name": "用户", "sidePanelWidth": 390,
                        "remember_close": False, "close_behavior": "ask"}
+LAYOUT_MODES = {"klay_tb", "klay_lr", "dagre_tb", "dagre_lr", "elk_tb", "elk_lr"}
+CLOSE_BEHAVIORS = {"ask", "exit", "tray"}
 PREFERENCE_LOCK = threading.Lock()
 
 
@@ -48,12 +51,46 @@ def parse_object(raw: bytes, *, allow_empty: bool = False) -> dict:
     return payload
 
 
+def _panel_width(value):
+    """Return a clamped integer width, or None when the value is not a real number."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    return max(260, min(1500, int(value)))
+
+
+def sanitize_preferences(saved) -> dict:
+    """Ignore invalid fields so a hand-edited ui.json never breaks the settings UI."""
+    prefs = PREFERENCE_DEFAULTS.copy()
+    if not isinstance(saved, dict):
+        return prefs
+    mode = saved.get("layout_mode")
+    if isinstance(mode, str) and mode in LAYOUT_MODES:
+        prefs["layout_mode"] = mode
+    actor = saved.get("actor_name")
+    if isinstance(actor, str) and actor.strip():
+        prefs["actor_name"] = actor.strip()[:100]
+    width = _panel_width(saved.get("sidePanelWidth"))
+    if width is not None:
+        prefs["sidePanelWidth"] = width
+    remember = saved.get("remember_close")
+    if isinstance(remember, bool):
+        prefs["remember_close"] = remember
+    behavior = saved.get("close_behavior")
+    if isinstance(behavior, str) and behavior in CLOSE_BEHAVIORS:
+        prefs["close_behavior"] = behavior
+    if not prefs["remember_close"]:
+        prefs["close_behavior"] = "ask"
+    return prefs
+
+
 def read_preferences(path: Path) -> dict:
     try:
         saved = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         saved = {}
-    return {**PREFERENCE_DEFAULTS, **saved} if isinstance(saved, dict) else PREFERENCE_DEFAULTS.copy()
+    return sanitize_preferences(saved)
 
 
 def update_preferences(path: Path, changes: dict) -> dict:
@@ -67,13 +104,29 @@ def _update_preferences(path: Path, changes: dict) -> dict:
     unknown = set(changes) - set(PREFERENCE_DEFAULTS)
     if unknown:
         raise ValueError("未知界面偏好：" + ", ".join(sorted(unknown)))
-    prefs = {**read_preferences(path), **changes}
-    if prefs["layout_mode"] not in {"klay_tb", "klay_lr", "dagre_tb", "dagre_lr", "elk_tb", "elk_lr"}:
-        raise ValueError("无效布局")
-    prefs["actor_name"] = str(prefs["actor_name"])[:100]
-    prefs["sidePanelWidth"] = max(260, min(1500, int(prefs["sidePanelWidth"])))
-    if not isinstance(prefs["remember_close"], bool) or prefs["close_behavior"] not in {"ask", "exit", "tray"}:
-        raise ValueError("无效的窗口关闭选项")
+    prefs = read_preferences(path)
+    for key, value in changes.items():
+        if key == "layout_mode":
+            if not isinstance(value, str) or value not in LAYOUT_MODES:
+                raise ValueError("无效布局")
+            prefs["layout_mode"] = value
+        elif key == "actor_name":
+            if not isinstance(value, str):
+                raise ValueError("操作人名称必须是文字")
+            prefs["actor_name"] = value.strip()[:100] or PREFERENCE_DEFAULTS["actor_name"]
+        elif key == "sidePanelWidth":
+            width = _panel_width(value)
+            if width is None:
+                raise ValueError("详情面板宽度必须是 260–1500 的整数")
+            prefs["sidePanelWidth"] = width
+        elif key == "remember_close":
+            if not isinstance(value, bool):
+                raise ValueError("无效的窗口关闭选项")
+            prefs["remember_close"] = value
+        elif key == "close_behavior":
+            if not isinstance(value, str) or value not in CLOSE_BEHAVIORS:
+                raise ValueError("无效的窗口关闭选项")
+            prefs["close_behavior"] = value
     if not prefs["remember_close"]:
         prefs["close_behavior"] = "ask"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -135,7 +188,10 @@ class DesktopHost:
                         return self.reply(403, {"detail": "Invalid desktop token"})
                     parsed = urlsplit(self.path)
                     path = unquote(parsed.path)
-                    length = int(self.headers.get("Content-Length", 0))
+                    try:
+                        length = int(self.headers.get("Content-Length", "0"))
+                    except ValueError:
+                        return self.reply(400, {"detail": "请求头 Content-Length 无效"})
                     limit = 17_000_000 if path == "/desktop/contest" else 1_000_000
                     if length > limit or length < 0:
                         return self.reply(413, {"detail": "Request too large"})
@@ -376,6 +432,7 @@ class DesktopHost:
                             return self.reply(200, yaml.safe_dump(snapshot, allow_unicode=True, sort_keys=False), "text/plain; charset=utf-8")
                         if export_format == "timeline":
                             return self.reply(200, owner.timeline(detail), "text/plain; charset=utf-8")
+                        return self.reply(400, {"detail": "不支持的导出格式，仅支持 yaml 或 timeline"})
                     if parts[0] not in {"projects", "settings"}:
                         return self.reply(404, {"detail": "Unknown route"})
                     request = urllib.request.Request(SERVER_URL + self.path, method=self.command,

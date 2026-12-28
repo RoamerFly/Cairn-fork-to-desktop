@@ -9,6 +9,7 @@ import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
+from http.client import HTTPException
 from pathlib import Path
 from uuid import uuid4
 
@@ -94,9 +95,17 @@ def _api_base() -> str:
     config = data_root() / "dispatch.yaml"
     if not config.is_file():
         return "https://api.deepseek.com"
-    saved = yaml.safe_load(config.read_text(encoding="utf-8")) or {}
-    for worker in saved.get("workers", []):
-        url = worker.get("env", {}).get("CODEX_BASE_URL")
+    try:
+        saved = yaml.safe_load(config.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+        # A damaged config is treated like an unconfigured one; saving settings rewrites it.
+        return "https://api.deepseek.com"
+    workers = saved.get("workers") if isinstance(saved, dict) else None
+    if not isinstance(workers, list):
+        return "https://api.deepseek.com"
+    for worker in workers:
+        env = worker.get("env") if isinstance(worker, dict) else None
+        url = env.get("CODEX_BASE_URL") if isinstance(env, dict) else None
         if url:
             if not isinstance(url, str) or not url.startswith("https://"):
                 raise ValueError("模型接口地址必须使用 HTTPS。")
@@ -106,21 +115,29 @@ def _api_base() -> str:
 
 def _record_usage(path: Path, fact_id: str, intent: dict | None, usages: list[dict], started: float,
                   outcome: str) -> None:
-    if not usages:
+    if not usages or not all(isinstance(item, dict) for item in usages):
         return
     keys = {"input_tokens": "prompt_tokens", "output_tokens": "completion_tokens", "total_tokens": "total_tokens"}
-    totals = {target: sum(item.get(source, 0) for item in usages) for target, source in keys.items()}
-    if not all(isinstance(value, int) for value in totals.values()):
-        return
+    totals = {}
+    for target, source in keys.items():
+        values = [item.get(source, 0) for item in usages]
+        if not all(isinstance(value, int) and not isinstance(value, bool) for value in values):
+            return
+        totals[target] = sum(values)
     run = path.parent.parent / "runs" / f"finding-format-{uuid4().hex[:12]}"
-    run.mkdir(parents=True, exist_ok=True)
+    started_at = datetime.now(timezone.utc).isoformat()
     metadata = {"phase": "finding_format", "worker": "desktop-deepseek", "intent_id": intent.get("id") if intent else None,
-                "started_at": datetime.now(timezone.utc).isoformat(),
+                "started_at": started_at,
                 "duration_ms": round((time.monotonic() - started) * 1000),
                 "returncode": 0 if outcome == "ok" else 1, "token_usage": totals, "fact_id": fact_id}
-    (run / "task.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
-    (run / "stdout.log").write_text("漏洞结果整理已保存到 " + str(path) if outcome == "ok" else "", encoding="utf-8")
-    (run / "stderr.log").write_text("" if outcome == "ok" else outcome, encoding="utf-8")
+    try:
+        run.mkdir(parents=True, exist_ok=True)
+        (run / "task.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
+        (run / "stdout.log").write_text("漏洞结果整理已保存到 " + str(path) if outcome == "ok" else "", encoding="utf-8")
+        (run / "stderr.log").write_text("" if outcome == "ok" else outcome, encoding="utf-8")
+    except OSError:
+        # Usage accounting is best-effort and must never hide the model result.
+        return
 
 
 def generate_finding(project_id: str, fact_id: str, detail: dict, key: str, model: str) -> dict:
@@ -153,9 +170,15 @@ def generate_finding(project_id: str, fact_id: str, detail: dict, key: str, mode
         except urllib.error.HTTPError as exc:
             _record_usage(path, fact_id, intent, usages, started, "模型接口请求失败")
             raise ValueError(f"模型整理失败：HTTP {exc.code}。请检查设置中的密钥和模型。") from exc
-        except urllib.error.URLError as exc:
+        except (OSError, HTTPException):
             _record_usage(path, fact_id, intent, usages, started, "模型接口连接失败")
-            raise ValueError("无法连接模型接口，请检查网络和接口地址。") from exc
+            raise ValueError("无法连接模型接口，请检查网络和接口地址。")
+        except ValueError:
+            failure = "模型返回了无法解析的响应。"
+            continue
+        if not isinstance(answer, dict):
+            failure = "模型返回了无法解析的响应。"
+            continue
         usage = answer.get("usage")
         if isinstance(usage, dict):
             usages.append(usage)
@@ -170,7 +193,7 @@ def generate_finding(project_id: str, fact_id: str, detail: dict, key: str, mode
                 continue
             findings = _normalize(json.loads(content))
             break
-        except (KeyError, IndexError, TypeError, json.JSONDecodeError, ValueError):
+        except (KeyError, IndexError, TypeError, AttributeError, ValueError):
             failure = "模型未返回有效的 JSON 漏洞结果。"
     if findings is None:
         _record_usage(path, fact_id, intent, usages, started, failure)

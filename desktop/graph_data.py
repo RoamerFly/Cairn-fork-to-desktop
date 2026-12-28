@@ -145,10 +145,10 @@ def layout_graph(nodes: dict, edges: list[tuple[str, str]]) -> tuple[dict[str, t
 
 def project_folder(output: Path, project_id: str) -> Path:
     if not re.fullmatch(r"[A-Za-z0-9_-]+", project_id):
-        raise ValueError("Invalid project ID")
+        raise ValueError("项目编号无效")
     folder = (output / project_id).resolve()
     if not folder.is_relative_to(output.resolve()):
-        raise ValueError("Project folder escapes output directory")
+        raise ValueError("项目目录超出输出目录范围")
     return folder
 
 
@@ -170,7 +170,7 @@ def read_runs(output: Path, project_id: str) -> list[dict]:
 
 def read_record_text(record: dict, name: str, limit: int = 200_000) -> str:
     if name not in {"stdout.log", "stderr.log"}:
-        raise ValueError("Unsupported log file")
+        raise ValueError("不支持的日志文件")
     path = Path(record["directory"]) / name
     try:
         with path.open("r", encoding="utf-8", errors="replace") as stream:

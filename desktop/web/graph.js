@@ -1,5 +1,11 @@
 /* Extend the upstream UI without maintaining a second graph implementation. */
 const upstreamCairnApp = window.cairnApp;
+function desktopError(error, fallback = '操作失败') {
+  const message = String((error && error.message) || error || '');
+  if (/Failed to fetch|NetworkError|Load failed/i.test(message)) return '无法连接本地服务，请稍后重试。';
+  if (/Unexpected (token|end)|not valid JSON/i.test(message)) return fallback + '：服务返回了无法解析的内容';
+  return message || fallback;
+}
 window.cairnApp = function () {
   const app = upstreamCairnApp();
   const init = app.init, api = app.api, factLabel = app.summarizeFactLabel;
@@ -9,6 +15,7 @@ window.cairnApp = function () {
     const original = app[name];
     app[name] = function (...args) {
       const value = original.apply(this, args);
+      if (name === 'intentStatusLabel' && statusLabels[value]) return statusLabels[value];
       return translations[value] || String(value).replace(/^Replay /, '回放 ');
     };
   }
@@ -109,7 +116,7 @@ window.cairnApp = function () {
         const data = await response.json();
         if (!response.ok) throw new Error(data.detail || '无法打开文件夹选择器');
         if (data.path) this.addAuthorizedPath(target, data.path);
-      } catch (error) { this.showToast(error.message, 'error'); }
+      } catch (error) { this.showToast(desktopError(error), 'error'); }
     },
     addAuthorizedPath(target, value) {
       const path = String(value || '').trim().replace(/^"|"$/g, '');
@@ -146,7 +153,7 @@ window.cairnApp = function () {
         this.authorizedMounts = Object.fromEntries(entries.map(item => [item.path, item.container]));
         this.authorizedExisting = Object.fromEntries(entries.map(item => [item.path, item.exists !== false]));
         this.rememberAuthorized(this.authorizedDirs);
-      } catch (error) { if (this.selectedProjectId === project) this.authorizedMessage = error.message; }
+      } catch (error) { if (this.selectedProjectId === project) this.authorizedMessage = desktopError(error, '读取授权目录失败'); }
     },
     async saveAuthorizedDirs() {
       const project = this.selectedProjectId;
@@ -168,7 +175,7 @@ window.cairnApp = function () {
           this.rememberAuthorized(this.authorizedDirs);
         }
         this.showToast(data.applied ? '授权目录已保存并应用' : '授权目录已保存');
-      } catch (error) { this.authorizedMessage = error.message; this.showToast(error.message, 'error'); }
+      } catch (error) { this.authorizedMessage = desktopError(error); this.showToast(desktopError(error), 'error'); }
       finally { this.authorizedBusy = false; }
     },
     async resetWorkerContainer() {
@@ -183,7 +190,7 @@ window.cairnApp = function () {
         if (!response.ok) throw new Error(data.detail || '重置 Worker 容器失败');
         if (this.selectedProjectId === project) this.authorizedMessage = data.message || '';
         this.showToast(data.message || '已重置 Worker 容器');
-      } catch (error) { this.authorizedMessage = error.message; this.showToast(error.message, 'error'); }
+      } catch (error) { this.authorizedMessage = desktopError(error); this.showToast(desktopError(error), 'error'); }
       finally { this.authorizedBusy = false; }
     },
     async createProject() {
@@ -207,7 +214,7 @@ window.cairnApp = function () {
         await this.loadProjects();
         await this.openProject(data.project.id);
         this.showToast('任务已创建');
-      } catch(e) { this.showToast(e.message, 'error'); }
+      } catch(e) { this.showToast(desktopError(e), 'error'); }
     },
     saveLocalPrefs() { savePrefs.call(this); this.saveDesktopPreferences(); },
     saveSidePanelWidth() { saveWidth.call(this); this.saveDesktopPreferences(); },
@@ -229,11 +236,18 @@ window.cairnApp = function () {
     },
     async api(method, path, body) {
       if (method === 'GET') return api.call(this, method, path, body);
-      const response = await fetch(path, {method,
-        headers: {'Content-Type': 'application/json', 'X-Cairn-Token': window.DESKTOP_TOKEN},
-        body: body ? JSON.stringify(body) : undefined});
+      let response;
+      try {
+        response = await fetch(path, {method,
+          headers: {'Content-Type': 'application/json', 'X-Cairn-Token': window.DESKTOP_TOKEN},
+          body: body ? JSON.stringify(body) : undefined});
+      } catch (error) { throw new Error('无法连接本地服务，请稍后重试。'); }
       if (response.status === 204) return null;
-      const data = await response.json();
+      let data;
+      try { data = await response.json(); } catch (error) {
+        if (response.ok) throw new Error('服务返回了无法解析的内容');
+        throw new Error('操作失败（HTTP ' + response.status + '）');
+      }
       if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : '操作失败');
       return data;
     },
@@ -256,7 +270,7 @@ window.cairnApp = function () {
         this.desktopTokenUsage = data.token_usage || {project:null,intent:null};
         if (!this.desktopRecords.some(r => r.record_id === this.desktopRecordId)) this.desktopRecordId = this.desktopRecords[0]?.record_id || '';
         await this.loadDesktopRecord();
-      } catch (e) { if (sequence === this._desktopLoadSequence) this.desktopOutput = {stdout:e.message,stderr:''}; }
+      } catch (e) { if (sequence === this._desktopLoadSequence) this.desktopOutput = {stdout:desktopError(e, '读取阶段记录失败'),stderr:''}; }
     },
     desktopFindingPath() {
       if (!this.selectedProjectId || this.selectedNode?.type !== 'fact') return '';
@@ -310,7 +324,7 @@ window.cairnApp = function () {
         if (!response.ok) throw new Error(data.detail || '读取漏洞结果失败');
         if (sequence === this._desktopFindingSequence) this.desktopFinding = data;
       } catch (error) {
-        if (sequence === this._desktopFindingSequence) this.desktopFindingError = error.message;
+        if (sequence === this._desktopFindingSequence) this.desktopFindingError = desktopError(error, '读取漏洞结果失败');
       }
     },
     async generateDesktopFinding() {
@@ -330,7 +344,7 @@ window.cairnApp = function () {
           this.loadDesktopRecords();
         }
       } catch (error) {
-        if (sequence === this._desktopFindingSequence) this.desktopFindingError = error.message;
+        if (sequence === this._desktopFindingSequence) this.desktopFindingError = desktopError(error, '读取漏洞结果失败');
       } finally { this.desktopFindingBusy = false; }
     },
     desktopSelectedRecord() { return this.desktopRecords.find(r => r.record_id === this.desktopRecordId) || null; },
@@ -350,10 +364,16 @@ window.cairnApp = function () {
       if (sequence === this._desktopOutputSequence) this.desktopOutput = response.ok ? data : {stdout:data.detail,stderr:''};
     },
     async openDesktopFolder(recordId) {
-      const response = await fetch('/desktop/action', {method:'POST',
-        headers:{'Content-Type':'application/json','X-Cairn-Token':window.DESKTOP_TOKEN},
-        body:JSON.stringify({action:recordId?'open_run':'open_project',project_id:this.selectedProjectId,record_id:recordId})});
-      if (!response.ok) this.showToast((await response.json()).detail, 'error');
+      try {
+        const response = await fetch('/desktop/action', {method:'POST',
+          headers:{'Content-Type':'application/json','X-Cairn-Token':window.DESKTOP_TOKEN},
+          body:JSON.stringify({action:recordId?'open_run':'open_project',project_id:this.selectedProjectId,record_id:recordId})});
+        if (!response.ok) {
+          let detail = '无法打开文件夹（HTTP ' + response.status + '）';
+          try { detail = (await response.json()).detail || detail; } catch (error) { /* keep fallback text */ }
+          this.showToast(detail, 'error');
+        }
+      } catch (error) { this.showToast('无法连接本地服务，请稍后重试。', 'error'); }
     },
     workbenchContext() {
       const project = this.project?.project ? this.project : null;
@@ -450,7 +470,7 @@ const translations = {
   'Why is this project not actually complete?':'为什么这个任务尚未真正完成？',
   'Klay →':'Klay 横向','Klay ↓':'Klay 纵向','Dagre →':'Dagre 横向','Dagre ↓':'Dagre 纵向',
   'ELK →':'ELK 横向','ELK ↓':'ELK 纵向',
-  'Concluded':'已提交','Execute':'执行','Reason':'规划','Event':'事件',
+  'Execute':'执行','Reason':'规划','Event':'事件',
 };
 // Toast messages raised by upstream actions; patterns cover ids and counts.
 const toastTranslations = {
@@ -473,6 +493,9 @@ function translateTimelineMeta(value) {
     .replace(/^from\s+/, '来源 ').replace(/^produced\s+/, '产出 ');
 }
 const primaryLabels = {'Claim':'领取','Heartbeat':'发送心跳','Claimed':'已被领取'};
+// intentStatusLabel uses "Concluded" as a status badge, while static detail
+// labels use the same word for the conclusion timestamp ("完成时间").
+const statusLabels = {'Concluded':'已提交'};
 function translateRoot(root) {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const texts = [];

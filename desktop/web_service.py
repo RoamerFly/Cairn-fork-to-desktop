@@ -208,9 +208,12 @@ class DesktopService:
         raise RuntimeError("Docker Desktop 已打开，但 Linux 引擎在 4 分钟内未就绪。请检查 Docker Desktop 的提示后重试。")
 
     def save(self, body):
-        key = body.get("api_key", "").strip() or self.key
-        model = body.get("model", self.model)
-        language = body.get("output_language", self.output_language)
+        if not isinstance(body, dict):
+            raise ValueError("设置内容格式不正确，请重新填写。")
+        raw_key, model, language = body.get("api_key", ""), body.get("model", self.model), body.get("output_language", self.output_language)
+        if not all(isinstance(value, str) for value in (raw_key, model, language)):
+            raise ValueError("设置内容格式不正确，请重新填写。")
+        key = raw_key.strip() or self.key
         if language not in {"auto", "zh-CN", "en"}:
             raise ValueError("请选择支持的任务输出语言。")
         template = (runtime_root() / "dispatch.deepseek-codex.example.yaml").read_text(encoding="utf-8")
@@ -288,6 +291,11 @@ class DesktopService:
         self.log("已请求取消当前操作。")
 
     def start(self, body):
+        if not isinstance(body, dict):
+            raise ValueError("设置内容格式不正确，请重新填写。")
+        for field in ("api_key", "model", "output_language"):
+            if field in body and not isinstance(body[field], str):
+                raise ValueError("设置内容格式不正确，请重新填写。")
         self.check()
         if self.server_owned and server_available():
             raise RuntimeError("Cairn 服务已运行。请使用“停止服务”后再重新启动。")

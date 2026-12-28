@@ -132,22 +132,35 @@ def native_pick_folder(initial: str = "") -> str:
 
     shell32 = ctypes.windll.shell32
     ole32 = ctypes.windll.ole32
-    ole32.CoInitialize(None)
-    display = ctypes.create_unicode_buffer(260)
-    info = BrowseInfo()
-    info.pszDisplayName = ctypes.cast(display, ctypes.c_void_p)
-    info.lpszTitle = "选择本机授权文件目录（Agent 只读）"
-    info.ulFlags = 0x0001 | 0x0010  # BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE
+    # Prototype every pointer argument: on 64-bit Python an untyped int is
+    # truncated to 32 bits, which would corrupt the PIDL handed to COM.
     shell32.SHBrowseForFolderW.argtypes = [ctypes.POINTER(BrowseInfo)]
     shell32.SHBrowseForFolderW.restype = ctypes.c_void_p
-    pidl = shell32.SHBrowseForFolderW(ctypes.byref(info))
-    if not pidl:
-        return ""
+    shell32.SHGetPathFromIDListW.argtypes = [ctypes.c_void_p, wintypes.LPWSTR]
+    shell32.SHGetPathFromIDListW.restype = wintypes.BOOL
+    ole32.CoInitialize.argtypes = [ctypes.c_void_p]
+    ole32.CoInitialize.restype = ctypes.c_long
+    ole32.CoUninitialize.argtypes = []
+    ole32.CoUninitialize.restype = None
+    ole32.CoTaskMemFree.argtypes = [ctypes.c_void_p]
+    ole32.CoTaskMemFree.restype = None
+    initialized = ole32.CoInitialize(None) in (0, 1)
     try:
-        buffer = ctypes.create_unicode_buffer(260)
-        shell32.SHGetPathFromIDListW.argtypes = [ctypes.c_void_p, wintypes.LPWSTR]
-        if not shell32.SHGetPathFromIDListW(pidl, buffer):
+        display = ctypes.create_unicode_buffer(260)
+        info = BrowseInfo()
+        info.pszDisplayName = ctypes.cast(display, ctypes.c_void_p)
+        info.lpszTitle = "选择本机授权文件目录（Agent 只读）"
+        info.ulFlags = 0x0001 | 0x0010  # BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE
+        pidl = shell32.SHBrowseForFolderW(ctypes.byref(info))
+        if not pidl:
             return ""
-        return buffer.value
+        try:
+            buffer = ctypes.create_unicode_buffer(260)
+            if not shell32.SHGetPathFromIDListW(pidl, buffer):
+                return ""
+            return buffer.value
+        finally:
+            ole32.CoTaskMemFree(pidl)
     finally:
-        ole32.CoTaskMemFree(pidl)
+        if initialized:
+            ole32.CoUninitialize()

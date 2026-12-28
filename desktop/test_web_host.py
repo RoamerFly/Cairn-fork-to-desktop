@@ -177,6 +177,54 @@ class WebHostTests(unittest.TestCase):
         self.assertEqual(preferences["sidePanelWidth"], 450)
         self.assertTrue((self.fixture.root / "data" / "ui.json").is_file())
 
+    def test_invalid_preference_values_are_rejected_and_corrupt_store_is_sanitized(self):
+        url = self.host.url + "/desktop/preferences"
+        headers = {"X-Cairn-Token": self.host.token, "Content-Type": "application/json"}
+        def put(body):
+            request = urllib.request.Request(url, method="PUT", data=json.dumps(body).encode(), headers=headers)
+            with urllib.request.urlopen(request) as response:
+                return json.load(response)
+        put({"layout_mode": "elk_lr", "actor_name": "tester", "sidePanelWidth": 450})
+        ui = self.fixture.root / "data" / "ui.json"
+        saved = ui.read_bytes()
+        invalid_bodies = ({"layout_mode": ["elk_lr"]}, {"sidePanelWidth": True}, {"sidePanelWidth": "450"},
+                          {"sidePanelWidth": float("nan")}, {"actor_name": {"a": 1}},
+                          {"remember_close": "yes"}, {"close_behavior": ["tray"]})
+        for body in invalid_bodies:
+            request = urllib.request.Request(url, method="PUT", data=json.dumps(body).encode(), headers=headers)
+            with self.assertRaises(urllib.error.HTTPError) as invalid:
+                urllib.request.urlopen(request)
+            self.assertEqual(invalid.exception.code, 400, body)
+            self.assertEqual(ui.read_bytes(), saved, body)
+        # Float widths come from dragging the panel and are truncated to integers.
+        self.assertEqual(put({"sidePanelWidth": 472.6})["sidePanelWidth"], 472)
+        ui.write_text(json.dumps({"layout_mode": ["bad"], "actor_name": 5, "sidePanelWidth": "wide",
+                                  "remember_close": "yes", "close_behavior": "tray"}), encoding="utf-8")
+        self.assertEqual(json.loads(self.get("/desktop/preferences")),
+                         {"layout_mode": "klay_tb", "actor_name": "用户", "sidePanelWidth": 390,
+                          "remember_close": False, "close_behavior": "ask"})
+        ui.write_text("[not an object", encoding="utf-8")
+        self.assertEqual(json.loads(self.get("/desktop/preferences"))["layout_mode"], "klay_tb")
+
+    def test_malformed_content_length_and_unsupported_export_format_are_client_errors(self):
+        import http.client
+        connection = http.client.HTTPConnection("127.0.0.1", self.host.server.server_port, timeout=5)
+        try:
+            connection.putrequest("POST", "/desktop/preferences", skip_host=True)
+            connection.putheader("Host", f"127.0.0.1:{self.host.server.server_port}")
+            connection.putheader("X-Cairn-Token", self.host.token)
+            connection.putheader("Content-Length", "abc")
+            connection.endheaders()
+            response = connection.getresponse()
+            self.assertEqual(response.status, 400)
+            self.assertIn("Content-Length", response.read().decode())
+        finally:
+            connection.close()
+        with self.assertRaises(urllib.error.HTTPError) as unsupported:
+            self.get("/projects/p1/export?format=pdf")
+        self.assertEqual(unsupported.exception.code, 400)
+        self.assertIn("不支持的导出格式", unsupported.exception.read().decode())
+
     def test_graph_preference_save_does_not_reset_close_choice(self):
         url = self.host.url + "/desktop/preferences"
         def put(body):

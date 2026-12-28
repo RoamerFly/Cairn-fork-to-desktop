@@ -78,6 +78,41 @@ class FindingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             read_finding("../escape", "../f1", detail)
 
+    def test_broken_config_and_network_failures_report_friendly_errors(self):
+        from http.client import RemoteDisconnected
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"CAIRN_DESKTOP_STORAGE_ROOT": folder}):
+            detail = {"facts": [{"id": "f1", "description": "GET /example returned HTTP 200"}], "intents": []}
+            config = Path(folder) / "data" / "dispatch.yaml"
+            config.parent.mkdir(parents=True)
+            config.write_text("workers: [unclosed\n", encoding="utf-8")
+            with patch("findings.urllib.request.urlopen", side_effect=OSError("timed out")) as request:
+                with self.assertRaisesRegex(ValueError, "无法连接模型接口"):
+                    generate_finding("p1", "f1", detail, "test-key", "deepseek-flash")
+            self.assertEqual(request.call_args.args[0].full_url, "https://api.deepseek.com/chat/completions")
+            with patch("findings.urllib.request.urlopen", side_effect=RemoteDisconnected("closed")):
+                with self.assertRaisesRegex(ValueError, "无法连接模型接口"):
+                    generate_finding("p1", "f1", detail, "test-key", "deepseek-flash")
+            config.write_text(json.dumps({"workers": [{"env": {"CODEX_BASE_URL": "http://insecure.example"}}]}),
+                              encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "HTTPS"):
+                generate_finding("p1", "f1", detail, "test-key", "deepseek-flash")
+            config.write_text(json.dumps({"workers": "not-a-list"}), encoding="utf-8")
+            with patch("findings.urllib.request.urlopen", side_effect=OSError("offline")) as fallback:
+                with self.assertRaisesRegex(ValueError, "无法连接模型接口"):
+                    generate_finding("p1", "f1", detail, "test-key", "deepseek-flash")
+            self.assertIn("api.deepseek.com", fallback.call_args.args[0].full_url)
+
+    def test_non_object_response_is_retried(self):
+        class RawResponse(_Response):
+            def read(self):
+                return b"[]"
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"CAIRN_DESKTOP_STORAGE_ROOT": folder}):
+            detail = {"facts": [{"id": "f1", "description": "GET /example returned HTTP 200"}], "intents": []}
+            with patch("findings.urllib.request.urlopen", side_effect=[RawResponse(), _Response()]) as request:
+                result = generate_finding("p1", "f1", detail, "test-key", "deepseek-flash")
+            self.assertTrue(result["available"])
+            self.assertEqual(request.call_count, 2)
+
 
 if __name__ == "__main__":
     unittest.main()

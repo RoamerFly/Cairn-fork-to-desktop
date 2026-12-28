@@ -39,6 +39,9 @@ class GraphInjectionTests(unittest.TestCase):
                         "'No activity yet'", "'This action cannot be undone.'", "'Strategy advice or note...'",
                         "已停止 $1 个运行中的任务"):
             self.assertIn(literal, script)
+        # "Concluded" is both a detail label (完成时间) and a status badge (已提交).
+        self.assertEqual(script.count("'Concluded':'完成时间'"), 1)
+        self.assertIn("const statusLabels = {'Concluded':'已提交'}", script)
 
     def test_missing_anchor_reports_clear_error(self):
         with self.assertRaises(GraphInjectionError) as error:

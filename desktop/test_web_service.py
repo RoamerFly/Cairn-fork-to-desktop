@@ -54,6 +54,19 @@ class DesktopServiceTests(unittest.TestCase):
         self.service.save({"output_language": "zh-CN"})
         self.assertEqual(DesktopService().output_language, "zh-CN")
 
+    def test_non_string_settings_are_rejected_without_touching_config(self):
+        config = data_root() / "dispatch.yaml"
+        for body in ({"api_key": 123}, {"api_key": "sk-fixture-secret", "model": ["deepseek-flash"]},
+                     {"api_key": "sk-fixture-secret", "output_language": {"zh-CN": True}}):
+            with self.assertRaises(ValueError):
+                self.service.save(body)
+            self.assertFalse(config.exists())
+        with patch.object(self.service, "check") as check:
+            with self.assertRaises(ValueError):
+                self.service.start({"api_key": "sk-fixture-secret", "model": 5})
+            check.assert_not_called()
+        self.assertFalse(config.exists())
+
     def test_corrupt_config_falls_back_and_can_be_saved_again(self):
         settings = data_root() / "dispatch.yaml"
         settings.parent.mkdir(parents=True, exist_ok=True)
