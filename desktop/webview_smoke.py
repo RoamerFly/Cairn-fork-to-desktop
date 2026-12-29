@@ -91,7 +91,15 @@ def main():
             wait_for("initialized")
             assert js("document.title") == "Cairn 桌面版"
             screen = __import__('webview').screens[0]
+            # The WinForms host may report a transient placeholder bounds right
+            # after startup; wait for the real window geometry before checking.
+            bounds_deadline = time.monotonic() + 10
             bounds = window.native.Bounds
+            while time.monotonic() < bounds_deadline:
+                bounds = window.native.Bounds
+                if bounds.Width > 300 and bounds.Height > 300 and bounds.Left > -10000 and bounds.Top > -10000:
+                    break
+                time.sleep(0.1)
             assert abs((bounds.Left + bounds.Width / 2) - (screen.physical_x + screen.physical_width / 2)) < 110, f"horizontal: bounds={bounds}, screen={screen}"
             assert abs((bounds.Top + bounds.Height / 2) - (screen.physical_y + screen.physical_height / 2)) < 110, f"vertical: bounds={bounds}, screen={screen}"
             if args.fixture:

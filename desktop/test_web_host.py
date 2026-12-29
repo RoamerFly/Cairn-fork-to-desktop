@@ -315,6 +315,28 @@ class WebHostTests(unittest.TestCase):
         saved = json.loads((self.fixture.root / "output" / "p9" / "authorized.json").read_text(encoding="utf-8"))
         self.assertEqual(saved["directories"], [str(folder)])
 
+    def test_non_list_authorized_dirs_is_rejected_before_forwarding(self):
+        for bad in ({"path": "C:////notes"}, 7):
+            request = urllib.request.Request(self.host.url + "/projects", data=json.dumps({
+                "title": "t", "origin": "o", "goal": "g", "authorized_dirs": bad}).encode(),
+                headers={"X-Cairn-Token": self.host.token, "Origin": self.host.url})
+            with self.assertRaises(urllib.error.HTTPError) as error:
+                urllib.request.urlopen(request)
+            self.assertEqual(error.exception.code, 400)
+            self.assertIn("授权目录必须是路径列表", error.exception.read().decode("utf-8"))
+        self.assertFalse((self.fixture.root / "output" / "p1" / "authorized.json").exists())
+
+    def test_run_usage_totals_ignore_non_integer_fields(self):
+        stage = self.fixture.root / "output" / "p1" / "workspace" / ".cairn" / "runs" / "explore-1"
+        (stage / "task.json").write_text(json.dumps({
+            "phase": "explore", "intent_id": "i2", "started_at": "2026-01-01T00:00:00+00:00",
+            "token_usage": {"input_tokens": "bad", "output_tokens": 4, "total_tokens": 5}}))
+        raw = self.get("/desktop/projects/p1/runs?intent_id=i2")
+        data = json.loads(raw)
+        self.assertEqual(data["token_usage"]["intent"]["total_tokens"], 5)
+        self.assertEqual(data["token_usage"]["intent"]["output_tokens"], 4)
+        self.assertNotIn("input_tokens", data["token_usage"]["intent"])
+
     def test_stale_worker_from_another_data_directory_is_removed(self):
         import subprocess
         foreign = json.dumps([{"Type": "bind", "Destination": "/home/kali/workspace",

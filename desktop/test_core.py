@@ -65,6 +65,19 @@ class RuntimeUpdateTests(unittest.TestCase):
             self.assertEqual((runtime / "new.txt").read_text(), "v2")
             self.assertEqual(list(folder.glob(".app.*")), [])
 
+    def test_damaged_stamp_re_extracts_cleanly(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = Path(root)
+            payload = folder / "payload.zip"
+            runtime = folder / "app"
+            with ZipFile(payload, "w") as archive:
+                archive.writestr("a.txt", "v1")
+            ensure_runtime(payload, runtime)
+            (runtime / ".payload-sha256").write_bytes("非ASCII".encode("utf-8"))
+            ensure_runtime(payload, runtime)
+            self.assertEqual((runtime / "a.txt").read_text(), "v1")
+            self.assertEqual(list(folder.glob(".app.*")), [])
+
     def test_bad_archive_preserves_existing_runtime(self):
         with tempfile.TemporaryDirectory() as root:
             folder = Path(root)

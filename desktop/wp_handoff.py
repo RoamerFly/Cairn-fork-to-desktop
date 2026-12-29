@@ -99,7 +99,7 @@ def bundle(path, topics, text, originals, proofs):
                     versions[event["turn"]] = ref
                     path_step = f"Q{i:03}/runs/V{len(versions):03}.json"
                     fields = {k: redact(v) for k, v in event.get("fields", {}).items()}
-                    data = dict(event=ref, revision=len(versions), recorded=event["time"],
+                    data = dict(event=ref, revision=len(versions), recorded=event.get("time", ""),
                                 imported=event.get("imported", False), fields=fields,
                                 original_code_sha256=event.get("code_sha256"))
                     if event.get("native"):
@@ -127,11 +127,11 @@ def bundle(path, topics, text, originals, proofs):
                         add(env_path, (fields["dependencies"] + "\n").encode())
                         runs[-1]["environment"] = env_path
                 elif event["role"] == "manual":
-                    manual.append(dict(event=ref, run=versions.get(event.get("run")), recorded=event["time"],
+                    manual.append(dict(event=ref, run=versions.get(event.get("run")), recorded=event.get("time", ""),
                                        operation=redact(event["operation"]), result=redact(event["result"]), screenshot=None))
                 elif event["role"] == "verdict":
                     verdicts.append(dict(event=ref, run=versions.get(event.get("run")),
-                                         recorded=event["time"], state=event["state"],
+                                         recorded=event.get("time", ""), state=event.get("state", ""),
                                          proof_kind=event.get("proof_kind", "未标注" if event.get("proof") else "无截图"),
                                          time_source=event.get("time_source", "未标注" if event.get("submitted") else ""),
                                          platform_time=redact(event.get("platform_time", "")),

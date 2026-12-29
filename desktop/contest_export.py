@@ -30,15 +30,16 @@ def describe(session):
 
 
 def details(e):
-    fields = [e["time"], "本地 Python" if e.get("native") else LABELS[e["role"]], e.get("model")]
+    fields = [e.get("time", ""), "本地 Python" if e.get("native") else LABELS.get(e["role"], "其他记录"), e.get("model")]
     if "thinking" in e:
         fields.append("深度思考" + ("开" if e["thinking"] else "关"))
     if "duration_ms" in e:
         fields.append(f'{e["duration_ms"]} ms')
     if e.get("finish_reason"):
         fields.append("结束原因 " + e["finish_reason"])
-    if e.get("usage"):
-        fields.append(f'{e["usage"].get("total_tokens", "未知")} tokens')
+    usage = e.get("usage")
+    if isinstance(usage, dict):
+        fields.append(f'{usage.get("total_tokens", "未知")} tokens')
     if e.get("estimate"):
         fields.append(f'估算 ¥{e["estimate"]["cny"]}')
     if e.get("image_id"):
@@ -82,7 +83,7 @@ def export_records(session, questions, all_questions, stamp):
                                               "path": prefix + "record.json", "events": len(q["events"])})
                 label = f'Q{number:03}  {q["title"]}'
                 overview.append(block(label))
-                heading = [*describe(session), "主题  " + q["title"], "创建时间  " + q["created"]]
+                heading = [*describe(session), "主题  " + q["title"], "创建时间  " + q.get("created", "")]
                 txt = list(heading)
                 md = ["# 主题记录", block("\n".join(heading))]
                 notes = ["# 本地操作笔记", block(label)]
@@ -98,8 +99,9 @@ def export_records(session, questions, all_questions, stamp):
                     manifest["warnings"].append(label + " · 无记录")
                 for e in q["events"]:
                     header = details(e)
-                    timeline.append((e["time"], f"Q{number:03}  " + header))
-                    text = e["text"]
+                    stamp = e.get("time", "")
+                    timeline.append((stamp, f"Q{number:03}  " + header))
+                    text = e.get("text", "")
                     if e.get("system"):
                         text = "系统指令\n" + e["system"] + "\n\n请求\n" + text
                     if e.get("reasoning_content"):
@@ -107,18 +109,21 @@ def export_records(session, questions, all_questions, stamp):
                     txt.append(header + "\n" + text)
                     md.extend(["## " + header, block(text)])
                     if e["role"] in ("note", "step", "manual"):
-                        notes.extend(["## " + e["time"], block(text)])
+                        notes.extend(["## " + stamp, block(text)])
                     if e["role"] == "user":
                         manifest["requests"] += 1
                     if e["role"] == "error":
                         manifest["errors"] += 1
-                        manifest["warnings"].append(label + " · " + e["time"] + " · 请求失败")
+                        manifest["warnings"].append(label + " · " + stamp + " · 请求失败")
                     if e["role"] == "assistant":
                         if e.get("finish_reason") != "stop":
                             manifest["warnings"].append(label + " · 回答可能未完成")
                         if e.get("thinking") and not e.get("reasoning_content"):
                             manifest["warnings"].append(label + " · 开启思考但接口未返回分析")
-                    manifest["total_tokens"] += (e.get("usage") or {}).get("total_tokens") or 0
+                    event_usage = e.get("usage")
+                    tokens = event_usage.get("total_tokens") if isinstance(event_usage, dict) else 0
+                    if isinstance(tokens, int) and not isinstance(tokens, bool) and tokens > 0:
+                        manifest["total_tokens"] += tokens
                 add(prefix + "record.json", encode({**q, "profile": session, "images": images, "usage": summarize([q])}))
                 if q.get("analysis", {}).get("report"):
                     add(prefix + "复现记录.md", block(q["analysis"]["report"]))

@@ -646,6 +646,59 @@ class ContestTests(unittest.TestCase):
         self.assertEqual(draft["sections"], [""] * 4)
         self.assertEqual(len(list(path.parent.glob(f"{ident}.json.corrupt-*"))), 1)
 
+    def test_malformed_question_structure_is_quarantined(self):
+        cases = [
+            {"id": "c" * 32, "session": "legacy", "title": "t", "created": "x", "events": [], "analysis": "broken"},
+            {"id": "d" * 32, "session": "legacy", "title": "t", "created": "x", "events": ["oops"]},
+            {"id": "e" * 32, "session": "legacy", "title": 7, "created": "x", "events": []},
+        ]
+        for payload in cases:
+            ident = payload["id"]
+            path = self.book.root / f"{ident}.json"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(payload), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "对话记录已损坏"):
+                self.book.read(ident)
+            self.assertEqual(len(list(self.book.root.glob(f"{ident}.json.corrupt-*"))), 1)
+
+    def test_invalid_inputs_get_localized_errors(self):
+        q = self.call("create", title="输入")["id"]
+        with self.assertRaisesRegex(ValueError, "时间格式"):
+            self.call("new_session", name="时间", start="2026-13-01T25:00")
+        with self.assertRaisesRegex(ValueError, "时间格式"):
+            self.call("verdict", id=q, state="通过", submitted="2026-01-01T99:99", time_source="本机点击")
+        with self.assertRaisesRegex(ValueError, "编码无效"):
+            self.call("import", id=q, name="bad.bin", data="!!!notbase64")
+        self.call("import", id=q, name="in.txt", data="YQ==")
+        with self.assertRaisesRegex(ValueError, "附件内容格式无效"):
+            self.call("append_runs", id=q, runs=[{"code": "print(1)", "result": "ok"}],
+                      attachment={"name": "in.txt", "data": "%%%"})
+
+    def test_usage_summary_tolerates_malformed_entries(self):
+        q = self.call("create", title="用量")["id"]
+        record = self.call("read", id=q)
+        record["events"].extend([
+            {"role": "assistant", "text": "a", "time": "bad-time", "usage": [1, 2], "model": "deepseek-flash"},
+            {"role": "assistant", "text": "b", "time": "2026-01-01T10:00:00+08:00", "model": "deepseek-flash",
+             "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 20,
+                       "prompt_tokens_details": "unexpected", "prompt_cache_hit_tokens": 0}},
+        ])
+        self.book.save(record)
+        summary = self.call("usage", id=q)["session"]
+        self.assertEqual(summary["calls"], 2)
+        self.assertEqual(summary["unpriced"], 1)
+        self.assertEqual(summary["tokens"], 20)
+
+    def test_broken_proof_image_reports_chinese_error(self):
+        import base64
+        q = self.call("create", title="坏图")["id"]
+        photo = {"name": "bad.png", "data": base64.b64encode(b"\x89PNG\r\n\x1a\nbroken").decode()}
+        result = self.call("manual", id=q, operation="x", screenshot=photo)
+        proof = result["events"][-1]["proof"]["id"]
+        self.call("report_save", id=q, revision=0, draft={"sections": ["正文", "", "", ""], "proofs": [proof]})
+        with self.assertRaisesRegex(ValueError, "截图文件无法读取"):
+            self.call("report_export", id=q, revision=1)
+
     def test_missing_action_and_id_are_client_errors(self):
         with self.assertRaisesRegex(ValueError, "缺少工作台操作名称"):
             self.book.handle({}, "test-secret", "deepseek-flash")

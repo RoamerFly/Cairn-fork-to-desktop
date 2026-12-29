@@ -86,7 +86,8 @@ class AttachmentTests(unittest.TestCase):
     def test_manual_browser_links(self):
         from input_sources import web_url
         from question_source import redact_links
-        for value in ("file:///x","javascript:void(0)","http://u:p@demo.invalid","https://bad\nhost"):
+        for value in ("file:///x","javascript:void(0)","http://u:p@demo.invalid","https://bad\nhost",
+                      "http://example.invalid:abc/", "http://[::1/"):
             with self.assertRaises(ValueError):
                 web_url(value)
         url="http://example.invalid:80/"

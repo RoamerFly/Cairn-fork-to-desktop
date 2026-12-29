@@ -141,11 +141,13 @@ def install_window_lifecycle(window, host, icon_path: Path) -> None:
         path = data_root() / "ui.json"
         try:
             preferences = json.loads(path.read_text(encoding="utf-8"))
-            if isinstance(preferences, dict):
-                return preferences
         except (OSError, ValueError):
-            pass
-        return {"remember_close": False, "close_behavior": "ask"}
+            preferences = {}
+        if not isinstance(preferences, dict):
+            preferences = {}
+        behavior = preferences.get("close_behavior")
+        return {"remember_close": preferences.get("remember_close") is True,
+                "close_behavior": behavior if behavior in ("ask", "exit", "tray") else "ask"}
 
     def handle_close_request():
         if exit_requested.locked():

@@ -1,5 +1,6 @@
 """Manual contest notebook. Only the selected question's chat is sent to the model."""
 
+import base64
 import json
 import hashlib
 import re
@@ -22,6 +23,26 @@ from contest_tools import read_verified, data_url, estimate, file_info, import_f
 
 def now():
     return datetime.now(timezone.utc).astimezone().isoformat(timespec="milliseconds")
+
+
+def parse_local_time(value, allow_seconds=False):
+    """Parse a user supplied local timestamp and report failures in Chinese."""
+    formats = ("%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M") if allow_seconds else ("%Y-%m-%dT%H:%M", "%Y-%m-%dT%H:%M:%S")
+    for fmt in formats:
+        try:
+            return datetime.strptime(value, fmt)
+        except ValueError:
+            continue
+    raise ValueError("时间格式无效，请按 年-月-日T时:分 填写")
+
+
+def decode_base64(data):
+    if not isinstance(data, str):
+        raise ValueError("附件内容格式无效")
+    try:
+        return base64.b64decode(data, validate=True)
+    except ValueError as exc:
+        raise ValueError("附件内容格式无效，请重新选择文件") from exc
 
 
 def required_text(value, limit):
@@ -144,7 +165,7 @@ def record_evidence(question, body):
         if not isinstance(submitted, str):
             raise ValueError("请检查提交时间")
         if submitted:
-            datetime.strptime(submitted, "%Y-%m-%dT%H:%M:%S" if len(submitted) == 19 else "%Y-%m-%dT%H:%M")
+            parse_local_time(submitted, allow_seconds=True)
         if state in ("未提交", "仅本地核验") and submitted:
             raise ValueError("未提交或仅本地核验时请留空提交时间")
         lines = ["结果　" + state, "提交时间（北京时间）　" + (submitted.replace("T", " ") or "未填写")]
@@ -218,11 +239,8 @@ def add_runs(question, body):
         if not isinstance(body["attachment"], dict):
             raise ValueError("请检查输入附件")
         if body["action"] == "append_runs" and any(e["role"] == "file" for e in events):
-            import base64
             data = body["attachment"].get("data")
-            if not isinstance(data, str):
-                raise ValueError("无效附件")
-            digest = hashlib.sha256(base64.b64decode(data, validate=True)).hexdigest()
+            digest = hashlib.sha256(decode_base64(data)).hexdigest()
             if not any(e.get("file", {}).get("sha256") == digest for e in events):
                 raise ValueError("运行输入与当前主题附件不匹配，请先导入对应附件")
             for entry in fields:
@@ -244,7 +262,7 @@ def profile(body):
         result[field] = value.strip()
     times = [result[k] for k in ("start", "end", "deadline") if result[k]]
     for value in times:
-        datetime.strptime(value, "%Y-%m-%dT%H:%M")
+        parse_local_time(value)
     if any(a >= b for a, b in zip(times, times[1:])):
         raise ValueError("请按开始、结束、材料截止的先后顺序设置北京时间。")
     result["timezone"] = "UTC+08:00"
@@ -326,7 +344,11 @@ class ContestNotebook:
             raise ValueError("对话不存在或已被删除")
         try:
             q = json.loads(path.read_text(encoding="utf-8"))
-            if not isinstance(q, dict) or q.get("id") != ident or not isinstance(q.get("events"), list):
+            if (not isinstance(q, dict) or q.get("id") != ident
+                    or not isinstance(q.get("events"), list)
+                    or any(not isinstance(e, dict) or not isinstance(e.get("role"), str) for e in q["events"])
+                    or not isinstance(q.get("title"), str) or not isinstance(q.get("created"), str)
+                    or (q.get("analysis") is not None and not isinstance(q.get("analysis"), dict))):
                 raise ValueError("invalid question")
         except (OSError, UnicodeDecodeError, ValueError):
             backup = quarantine_file(path)
@@ -338,8 +360,9 @@ class ContestNotebook:
         q.setdefault("session", "legacy")
         q.setdefault("draft", "")
         events = q["events"]
-        if q.get("analysis", {}).get("status") == "running" and ident not in self.busy:
-            q["analysis"].update(status="stopped", phase="上次分析中断", finished=now())
+        analysis = q.get("analysis") or {}
+        if analysis.get("status") == "running" and ident not in self.busy:
+            analysis.update(status="stopped", phase="上次分析中断", finished=now())
             events.append(dict(role="note", text="上次分析中断", time=now(), turn=uuid4().hex))
             self.save(q)
         if events and events[-1]["role"] == "user" and ident not in self.busy:
@@ -392,7 +415,9 @@ class ContestNotebook:
     def run_python(self, body):
         from python_runner import checked_source, execute
         with self.guard:
-            ident = body["id"]
+            ident = body.get("id")
+            if not isinstance(ident, str) or not ident:
+                raise ValueError("缺少对话编号（id）")
             question = self.read(ident)
             sid = body.get("session", self.state["active"])
             self.session(sid)
@@ -425,7 +450,9 @@ class ContestNotebook:
     def analyze(self, body, key, model):
         import table_analysis as tables
         from python_runner import checked_source, execute
-        ident = body["id"]
+        ident = body.get("id")
+        if not isinstance(ident, str) or not ident:
+            raise ValueError("缺少对话编号（id）")
         text = required_text(body.get("text"), 8000)
         ids = body.get("files", [])
         thinking = body.get("thinking", True)
@@ -438,8 +465,9 @@ class ContestNotebook:
             if ident in self.busy:
                 raise ValueError("当前主题正在处理")
             q = self.read(ident)
+            sid = body.get("session", q["session"])
             self.session(q["session"])
-            if q["session"] != body.get("session"):
+            if q["session"] != sid:
                 raise ValueError("项目与主题不匹配")
             if q.get("analysis"):
                 raise ValueError("请新建主题，之前的分析记录将保留")

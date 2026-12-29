@@ -80,6 +80,23 @@ class DesktopServiceTests(unittest.TestCase):
         self.assertTrue(rewritten.status()["key_configured"])
         self.assertEqual(rewritten.status()["output_language"], "zh-CN")
 
+    def test_missing_template_is_reported_in_chinese(self):
+        (runtime_root() / "dispatch.deepseek-codex.example.yaml").unlink()
+        with self.assertRaisesRegex(RuntimeError, "配置模板"):
+            self.service.save({"api_key": "sk-fixture-secret"})
+
+    def test_stop_reports_chinese_error_when_service_status_unreadable(self):
+        def fake_check():
+            self.service.compose_running = True
+            self.service.docker = (True, "ready")
+            self.service.foreign_server = False
+        with patch("web_service.docker_available", return_value=(True, "ready")), \
+             patch("web_service.server_available", return_value=True), \
+             patch.object(self.service, "check", side_effect=fake_check), \
+             patch("web_service.urllib.request.urlopen", side_effect=OSError("boom")):
+            with self.assertRaisesRegex(RuntimeError, "无法读取并停止"):
+                self.service.stop()
+
     def test_open_project_and_run_require_ids(self):
         with self.assertRaisesRegex(ValueError, "project_id"):
             self.service.action("open_project", {})

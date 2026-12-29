@@ -244,6 +244,15 @@ def photo_layout(topic):
             for e in topic["events"] if e.get("proof")}
 
 
+def open_proof(raw):
+    """Decode a stored screenshot, turning Pillow errors into user-facing text."""
+    from PIL import Image
+    try:
+        return Image.open(io.BytesIO(raw))
+    except (OSError, ValueError, Image.DecompressionBombError) as exc:
+        raise ValueError("截图文件无法读取或尺寸异常，请重新添加截图后再导出") from exc
+
+
 def report_rows(profile, topic, draft, staged):
     from PIL import Image
     from contest_tools import read_verified
@@ -265,27 +274,33 @@ def report_rows(profile, topic, draft, staged):
                 _, raw = read_verified(topic, proofs[key])
                 figure += 1
                 path = staged / f"proof-{figure}.png"
-                with Image.open(io.BytesIO(raw)) as im:
-                    if im.width * im.height > 32000000:
-                        raise ValueError("截图尺寸过大，请缩小后再导出")
-                    if not any(e.get("wp_screen") and e["proof"]["id"] == key for e in topic["events"]):
-                        im.thumbnail((2000, 2600))
-                    im.convert("RGBA").save(path)
-                    images.append((path, im.size))
+                try:
+                    with open_proof(raw) as im:
+                        if im.width * im.height > 32000000:
+                            raise ValueError("截图尺寸过大，请缩小后再导出")
+                        if not any(e.get("wp_screen") and e["proof"]["id"] == key for e in topic["events"]):
+                            im.thumbnail((2000, 2600))
+                        im.convert("RGBA").save(path)
+                        images.append((path, im.size))
+                except OSError as exc:
+                    raise ValueError("截图文件无法读取，请重新添加截图后再导出") from exc
                 rows.append(("Image", len(images)))
                 rows.append(("Caption", f"图 {figure}　{layout[key][1]}"))
                 rect = draft.get("crops", {}).get(key)
                 if rect:
-                    with Image.open(io.BytesIO(raw)) as original:
-                        coords = tuple(round(n * original.size[i % 2] / 10000) for i, n in enumerate(rect))
-                        if coords[2] <= coords[0] or coords[3] <= coords[1]:
-                            raise ValueError("放大区域过小，请重新选择")
-                        detail = original.crop(coords).convert("RGBA")
-                        detail_path = staged / f"detail-{figure}.png"
-                        detail.save(detail_path)
-                        images.append((detail_path, detail.size))
-                        rows.append(("Image", len(images)))
-                        rows.append(("Caption", f"图 {figure} 局部放大"))
+                    try:
+                        with open_proof(raw) as original:
+                            coords = tuple(round(n * original.size[i % 2] / 10000) for i, n in enumerate(rect))
+                            if coords[2] <= coords[0] or coords[3] <= coords[1]:
+                                raise ValueError("放大区域过小，请重新选择")
+                            detail = original.crop(coords).convert("RGBA")
+                            detail_path = staged / f"detail-{figure}.png"
+                            detail.save(detail_path)
+                            images.append((detail_path, detail.size))
+                    except OSError as exc:
+                        raise ValueError("截图文件无法读取，请重新添加截图后再导出") from exc
+                    rows.append(("Image", len(images)))
+                    rows.append(("Caption", f"图 {figure} 局部放大"))
     return rows, images
 
 

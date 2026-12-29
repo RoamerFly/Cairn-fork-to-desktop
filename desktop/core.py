@@ -80,8 +80,11 @@ def migrate_legacy_storage(root: Path) -> None:
 def ensure_runtime(payload: Path, destination: Path) -> None:
     digest = hashlib.sha256(payload.read_bytes()).hexdigest()
     stamp = destination / ".payload-sha256"
-    if stamp.exists() and stamp.read_text(encoding="ascii") == digest:
-        return
+    try:
+        if stamp.is_file() and stamp.read_text(encoding="ascii").strip() == digest:
+            return
+    except (OSError, UnicodeDecodeError):
+        pass  # A damaged stamp only triggers a clean re-extract.
     destination.parent.mkdir(parents=True, exist_ok=True)
     suffix = uuid.uuid4().hex
     stage = destination.parent / f".{destination.name}.stage-{suffix}"
@@ -110,7 +113,7 @@ def ensure_runtime(payload: Path, destination: Path) -> None:
             raise
     finally:
         if stage.exists():
-            shutil.rmtree(stage)
+            shutil.rmtree(stage, ignore_errors=True)
         if backup.exists() and destination.exists():
             try:
                 shutil.rmtree(backup)

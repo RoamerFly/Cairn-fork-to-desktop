@@ -63,9 +63,14 @@ def local_input(value, read=False):
 def web_url(value):
     if not isinstance(value,str) or len(value)>4096 or re.search(r'[\x00-\x20\\<>"\x7f]',value):
         raise ValueError("网址格式不正确")
-    parsed=urlsplit(value)
-    if parsed.scheme not in ("http","https") or not parsed.hostname or parsed.username is not None:
+    try:
+        parsed=urlsplit(value)
+        host=parsed.hostname
+        port=parsed.port
+    except ValueError as exc:
+        raise ValueError("网址格式不正确，请检查主机名和端口") from exc
+    if parsed.scheme not in ("http","https") or not host or parsed.username is not None:
         raise ValueError("仅支持不含登录凭据的 HTTP 或 HTTPS 网页")
-    if parsed.port == 0:
+    if port == 0:
         raise ValueError("端口无效")
     return parsed

@@ -34,21 +34,26 @@ def step_text(fields):
 
 
 def estimate(event):
-    usage = event.get("usage") or {}
+    usage = event.get("usage")
+    if not isinstance(usage, dict):
+        return None
     inp, out = usage.get("prompt_tokens"), usage.get("completion_tokens")
     rates = CNY_PER_MILLION.get(event.get("model"))
-    if not rates or not all(isinstance(v, int) and v >= 0 for v in (inp, out)):
+    if not rates or not all(isinstance(v, int) and not isinstance(v, bool) and v >= 0 for v in (inp, out)):
         return None
     hit = usage.get("prompt_cache_hit_tokens")
-    if hit is None:
-        hit = (usage.get("prompt_tokens_details") or {}).get("cached_tokens")
+    if hit is None and isinstance(usage.get("prompt_tokens_details"), dict):
+        hit = usage["prompt_tokens_details"].get("cached_tokens")
     if hit is None and isinstance(usage.get("prompt_cache_miss_tokens"), int):
         hit = inp - usage["prompt_cache_miss_tokens"]
     unknown = hit is None
     hit = hit or 0
-    if not isinstance(hit, int) or not 0 <= hit <= inp:
+    if not isinstance(hit, int) or isinstance(hit, bool) or not 0 <= hit <= inp:
         return None
-    dt = datetime.fromisoformat(event["time"]).astimezone(timezone(timedelta(hours=8)))
+    try:
+        dt = datetime.fromisoformat(event["time"]).astimezone(timezone(timedelta(hours=8)))
+    except (KeyError, TypeError, ValueError):
+        return None
     peak = dt.weekday() < 5 and (9 <= dt.hour < 12 or 14 <= dt.hour < 18)
     unit = [Decimal(rate) * (2 if peak else 1) for rate in rates]
     cost = sum(n * p for n, p in zip((hit, inp - hit, out), unit)) / 1000000
@@ -64,7 +69,10 @@ def summarize(questions):
             if e["role"] not in ("assistant", "error"):
                 continue
             total["calls"] += 1
-            total["tokens"] += (e.get("usage") or {}).get("total_tokens") or 0
+            usage = e.get("usage")
+            tokens = usage.get("total_tokens") if isinstance(usage, dict) else 0
+            if isinstance(tokens, int) and not isinstance(tokens, bool) and tokens > 0:
+                total["tokens"] += tokens
             billing = e.get("estimate") or estimate(e)
             if not billing:
                 total["unpriced"] += 1
@@ -169,7 +177,10 @@ def import_file(q, body, *, screenshot=False):
     data = body.get("data")
     if not isinstance(data, str) or len(data) > FILE_LIMIT * 4 // 3:
         raise ValueError("每个附件最多 12 MiB")
-    raw = base64.b64decode(data, validate=True)
+    try:
+        raw = base64.b64decode(data, validate=True)
+    except ValueError as exc:
+        raise ValueError("附件内容编码无效，请重新选择文件") from exc
     if not raw:
         raise ValueError("文件为空")
     kind = detect(raw)

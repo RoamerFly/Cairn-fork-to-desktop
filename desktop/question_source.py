@@ -13,7 +13,9 @@ def redact_links(text):
 
 
 def remember_links(state, text):
-    values=state.get('environment_links', [])
+    values=state.get('environment_links')
+    if not isinstance(values, list):
+        values=[]
     for match in URL.finditer(text):
         url=match.group().split("](")[0].rstrip(")]")
         if len(values)>=16:

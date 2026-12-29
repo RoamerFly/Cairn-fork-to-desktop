@@ -5,6 +5,7 @@ import os
 import subprocess
 import threading
 import time
+import urllib.parse
 import urllib.request
 from collections import deque
 from datetime import datetime
@@ -216,13 +217,20 @@ class DesktopService:
         key = raw_key.strip() or self.key
         if language not in {"auto", "zh-CN", "en"}:
             raise ValueError("请选择支持的任务输出语言。")
-        template = (runtime_root() / "dispatch.deepseek-codex.example.yaml").read_text(encoding="utf-8")
+        template_path = runtime_root() / "dispatch.deepseek-codex.example.yaml"
+        try:
+            template = template_path.read_text(encoding="utf-8")
+        except OSError as exc:
+            raise RuntimeError("缺少配置模板 dispatch.deepseek-codex.example.yaml，请重新运行桌面程序或检查安装文件。") from exc
         config = make_config(template, key, model)
         config = config.replace("output_language: zh-CN", f"output_language: {language}")
-        data_root().mkdir(parents=True, exist_ok=True)
-        staged = data_root() / "dispatch.yaml.tmp"
-        staged.write_text(config, encoding="utf-8")
-        staged.replace(data_root() / "dispatch.yaml")
+        try:
+            data_root().mkdir(parents=True, exist_ok=True)
+            staged = data_root() / "dispatch.yaml.tmp"
+            staged.write_text(config, encoding="utf-8")
+            staged.replace(data_root() / "dispatch.yaml")
+        except OSError as exc:
+            raise RuntimeError("无法写入配置文件，请检查数据目录权限或磁盘空间。") from exc
         self.key, self.model = key, model
         self.output_language = language
         self.log("配置已保存，服务重新启动后生效。")
@@ -339,14 +347,22 @@ class DesktopService:
         if not self.docker[0]:
             raise RuntimeError("Docker 引擎不可用，无法确认 Cairn 服务是否已停止。")
         if server_available():
-            with urllib.request.urlopen(f"{SERVER_URL}/projects", timeout=10) as response:
-                projects = json.load(response)
-            active = [item["id"] for item in projects if item["status"] == "active"]
-            for pid in active:
-                request = urllib.request.Request(f"{SERVER_URL}/projects/{pid}/status", method="PUT",
-                    data=b'{"status":"stopped"}', headers={"Content-Type": "application/json"})
-                with urllib.request.urlopen(request, timeout=10):
-                    pass
+            try:
+                with urllib.request.urlopen(f"{SERVER_URL}/projects", timeout=10) as response:
+                    projects = json.load(response)
+                if not isinstance(projects, list):
+                    raise ValueError("invalid project list")
+                active = [item["id"] for item in projects
+                          if isinstance(item, dict) and item.get("status") == "active"
+                          and isinstance(item.get("id"), str) and item["id"]]
+                for pid in active:
+                    request = urllib.request.Request(
+                        f"{SERVER_URL}/projects/{urllib.parse.quote(pid, safe='')}/status", method="PUT",
+                        data=b'{"status":"stopped"}', headers={"Content-Type": "application/json"})
+                    with urllib.request.urlopen(request, timeout=10):
+                        pass
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                raise RuntimeError("无法读取并停止运行中的任务，请查看运行日志或在“运行环境”中重试。") from exc
             if active:
                 self.log(f"已停止 {len(active)} 个任务，等待 Worker 清理。")
                 time.sleep(5)

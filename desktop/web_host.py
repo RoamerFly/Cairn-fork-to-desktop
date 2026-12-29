@@ -353,7 +353,9 @@ class DesktopHost:
                         payload = parse_object(body, allow_empty=True)
                         directories = payload.pop("authorized_dirs", None)
                         single = payload.pop("authorized_dir", None)
-                        if directories is None and single:
+                        if directories is not None and not isinstance(directories, list):
+                            raise ValueError("授权目录必须是路径列表")
+                        if directories is None and single is not None:
                             directories = [single]
                         cleaned = normalize_directories(directories or [])
                         forwarded = urllib.request.Request(SERVER_URL + self.path, method="POST",
@@ -398,9 +400,12 @@ class DesktopHost:
 
                         def usage_total(items):
                             usages = [item.get("token_usage") for item in items if isinstance(item.get("token_usage"), dict)]
-                            totals = {key: sum(usage.get(key, 0) for usage in usages)
-                                      for key in ("input_tokens", "output_tokens", "total_tokens", "cached_input_tokens")
-                                      if any(key in usage for usage in usages)}
+                            totals = {}
+                            for key in ("input_tokens", "output_tokens", "total_tokens", "cached_input_tokens"):
+                                values = [usage.get(key) for usage in usages
+                                          if isinstance(usage.get(key), int) and not isinstance(usage.get(key), bool)]
+                                if values:
+                                    totals[key] = sum(values)
                             return {**totals, "reported_stages": len(usages), "total_stages": len(items)}
 
                         if len(parts) == 5:

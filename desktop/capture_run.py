@@ -59,8 +59,8 @@ def main():
         doc["attachment"] = dict(name=a.input.name, data=base64.b64encode(raw).decode())
     if a.out.exists():
         prior = json.loads(a.out.read_text("utf-8"))
-        if not isinstance(prior.get("runs"), list) or any(prior.get(k) != doc.get(k)
-                for k in ("title","source","statement","attachment")):
+        if (not isinstance(prior, dict) or not isinstance(prior.get("runs"), list)
+                or any(prior.get(k) != doc.get(k) for k in ("title","source","statement","attachment"))):
             parser.error("任务、来源或输入有变化，请另选输出文件")
         doc = prior
     code = a.script.read_text("utf-8-sig")

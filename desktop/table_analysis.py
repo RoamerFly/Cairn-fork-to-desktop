@@ -150,7 +150,11 @@ def prepare(question, ids):
             raise ValueError("请使用不超过 100 KB 的文本数据")
         try:
             table = parse_table(meta["name"], raw.decode(meta["kind"]))
-        except (ValueError, csv.Error, RecursionError) as exc:
+        except json.JSONDecodeError as exc:
+            raise ValueError(f'{meta["name"]} 读取失败：JSON 格式无效') from exc
+        except csv.Error as exc:
+            raise ValueError(f'{meta["name"]} 读取失败：CSV/TSV 格式无效') from exc
+        except (ValueError, UnicodeError, RecursionError) as exc:
             raise ValueError(f'{meta["name"]} 读取失败，{exc}') from exc
         tables.append(table)
         alias = "t" + str(len(tables))
