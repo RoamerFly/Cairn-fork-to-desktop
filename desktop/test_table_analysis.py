@@ -81,6 +81,10 @@ class TableAnalysis(unittest.TestCase):
         self.assertEqual(parse_table("b.tsv","id\tscore\n2\t6")["columns"],["id","score"])
         for value in ["a,a\n1,2","id,x\n1",""]:
             with self.assertRaises(ValueError):parse_table("a.csv",value)
+        for value in ('[{"n": NaN}]', '[{"n": Infinity}]', '[{"n": -Infinity}]'):
+            with self.assertRaisesRegex(ValueError, "有限值"):
+                parse_table("a.json", value)
+        self.assertEqual(parse_table("a.json", '[{"n": 1.5}]')["rows"], [[1.5]])
         with self.assertRaises(ValueError): parse_plan('{"query":"DELETE FROM t1"}')
 
     def test_exact_sum_repair(self):

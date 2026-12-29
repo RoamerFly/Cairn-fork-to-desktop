@@ -704,3 +704,99 @@ class ContestTests(unittest.TestCase):
             self.book.handle({}, "test-secret", "deepseek-flash")
         with self.assertRaisesRegex(ValueError, "缺少对话编号"):
             self.book.handle({"action": "read"}, "test-secret", "deepseek-flash")
+
+    def test_invalid_event_fields_are_quarantined(self):
+        base = {"session": "legacy", "title": "t", "created": "x", "events": [], "analysis": None}
+        cases = [
+            {"events": [{"role": "step", "fields": None, "time": "x", "text": "t"}]},
+            {"events": [{"role": "step", "fields": {"status": 1}, "time": "x", "text": "t"}]},
+            {"events": [{"role": "file", "file": "oops", "time": "x", "text": "t"}]},
+            {"events": [{"role": "file", "file": {"id": "x"}, "time": "x", "text": "t"}]},
+            {"events": [{"role": "assistant", "text": 5, "time": "x"}]},
+            {"events": [], "draft": 5},
+            {"events": [], "analysis": {"statement": 7}},
+        ]
+        for index, extra in enumerate(cases):
+            ident = f"{index + 1:032x}"
+            payload = {**base, **extra, "id": ident}
+            path = self.book.root / f"{ident}.json"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(payload), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "对话记录已损坏"):
+                self.book.read(ident)
+            self.assertEqual(len(list(self.book.root.glob(f"{ident}.json.corrupt-*"))), 1)
+            self.assertEqual(self.book.questions("legacy"), [])
+
+    def test_question_without_time_or_text_stays_unchanged(self):
+        q = self.call("create", title="缺字段")["id"]
+        record = self.call("read", id=q)
+        record["events"].append({"role": "assistant", "text": "ok"})
+        record["events"].append({"role": "assistant"})
+        self.book.save(record)
+        before = self.call("read", id=q)
+        self.assertNotIn("time", before["events"][-2])
+        self.assertNotIn("text", before["events"][-1])
+        self.assertEqual(before, self.call("read", id=q))
+
+    def test_report_crops_are_sanitized_and_exported(self):
+        import base64
+        from pathlib import Path
+        from PIL import Image
+        q = self.call("create", title="裁剪")["id"]
+        buf = io.BytesIO()
+        Image.new("RGB", (300, 200)).save(buf, "PNG")
+        photo = {"name": "shot.png", "data": base64.b64encode(buf.getvalue()).decode()}
+        event = self.call("manual", id=q, operation="内部记录", screenshot=photo)["events"][-1]
+        proof = event["proof"]["id"]
+        path = self.book.report_path(q)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({
+            "sections": ["正文", "", "", ""],
+            "proofs": [proof],
+            "crops": {
+                proof: [0, 0, 200, 150],
+                "not-a-proof": [0, 0, 200, 150],
+                "bad-rect": [0, 0, "x", 200],
+                "tiny": [0, 0, 10, 10],
+            },
+            "revision": 3,
+        }), encoding="utf-8")
+        draft = self.call("report_read", id=q)
+        self.assertEqual(draft["crops"], {proof: [0, 0, 200, 150]})
+        out = Path(self.call("report_export", id=q, revision=3)["path"])
+        self.assertIn("detail-1.png", (out / "WP.md").read_text("utf8"))
+
+    def test_session_index_fields_are_normalized(self):
+        path = self.book.index
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"active": "missing", "sessions": [
+            {"id": "s1", "name": 7, "team": None, "player": [], "student_id": 3, "start": {}},
+            {"id": "s2", "name": "  ", "team": "组", "player": "人", "student_id": "1",
+             "start": "2026-01-01T10:00", "end": "2026-01-01T12:00", "deadline": "2026-01-01T11:00"},
+        ]}), encoding="utf-8")
+        state = self.book.state
+        self.assertEqual(state["active"], "s1")
+        first, second = state["sessions"]
+        self.assertEqual(first["name"], "未命名项目")
+        for key in ("team", "player", "student_id", "start", "end", "deadline"):
+            self.assertEqual(first[key], "")
+        self.assertEqual(second["name"], "未命名项目")
+        self.assertEqual(second["team"], "组")
+
+    def test_usage_summary_ignores_malformed_estimates(self):
+        q = self.call("create", title="用量脏")["id"]
+        record = self.call("read", id=q)
+        base = {"role": "assistant", "time": "2026-01-01T10:00:00+08:00", "model": "deepseek-flash"}
+        record["events"].extend([
+            {**base, "text": "a", "estimate": {"cached": "x", "uncached": 1, "output": 1, "cny": "0.1"}},
+            {**base, "text": "b", "estimate": {"cached": 1, "uncached": 1, "output": 1, "cny": "NaN"}},
+            {**base, "text": "c", "estimate": ["bad"]},
+            {**base, "text": "d", "estimate": {"cached": 1, "uncached": 2, "output": 3, "cny": "1.5",
+                                              "cache_unknown": "yes"}},
+        ])
+        self.book.save(record)
+        summary = self.call("usage", id=q)["session"]
+        self.assertEqual((summary["calls"], summary["unpriced"]), (4, 3))
+        self.assertEqual((summary["cached"], summary["uncached"], summary["output"]), (1, 2, 3))
+        self.assertEqual(summary["unknown_cache"], 1)
+        self.assertEqual(summary["cny"], "1.5")

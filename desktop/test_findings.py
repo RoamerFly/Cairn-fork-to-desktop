@@ -113,6 +113,16 @@ class FindingTests(unittest.TestCase):
             self.assertTrue(result["available"])
             self.assertEqual(request.call_count, 2)
 
+    def test_save_failure_reports_friendly_error_and_cleans_staged_file(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"CAIRN_DESKTOP_STORAGE_ROOT": folder}):
+            detail = {"facts": [{"id": "f1", "description": "GET /example returned HTTP 200"}], "intents": []}
+            with patch("findings.urllib.request.urlopen", return_value=_Response()), \
+                 patch("pathlib.Path.replace", side_effect=OSError("disk full")):
+                with self.assertRaisesRegex(ValueError, "无法保存漏洞整理结果"):
+                    generate_finding("p1", "f1", detail, "test-key", "deepseek-flash")
+            findings_dir = Path(folder) / "output" / "p1" / "workspace" / ".cairn" / "findings"
+            self.assertEqual(list(findings_dir.glob("*.tmp")), [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -612,6 +612,16 @@ class WebHostTests(unittest.TestCase):
         self.assertEqual(result["removed"], 1)
         self.assertFalse(stale.exists())
 
+    def test_timeline_tolerates_missing_or_non_string_fields(self):
+        detail = {"project": {"created_at": None},
+                  "intents": [{"id": 3, "description": None, "created_at": 5,
+                               "concluded_at": 7, "to": None}, {}],
+                  "hints": [{"created_at": None, "content": None}]}
+        result = DesktopHost.timeline(detail)
+        self.assertIn("创建项目", result)
+        self.assertIn("行动 3", result)
+        self.assertIn("提示：", result)
+
 
 if __name__ == "__main__":
     unittest.main()

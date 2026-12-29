@@ -76,7 +76,7 @@ window.cairnApp = function () {
       // The shell initially hides its iframe; resize after switching tabs.
       window.addEventListener('resize', () => { if (this.cy) this.cy.resize(); });
     },
-    actorName() { return this.localPrefs.actor_name === 'Human' ? '用户' : this.localPrefs.actor_name; },
+    actorName() { return this.localPrefs.actor_name === 'Human' ? '用户' : (this.localPrefs.actor_name || '用户'); },
     authorizedTarget(target) { return target === 'new' ? (this.newAuthorized ||= []) : this.authorizedDirs; },
     authorizedDraftFor(target) { return target === 'new' ? 'newAuthorizedDraft' : 'authorizedDraft'; },
     authorizedMount(path) { return this.authorizedMounts[path] || ''; },
@@ -253,24 +253,38 @@ window.cairnApp = function () {
     },
     async loadDesktopRecords() {
       const sequence = ++this._desktopLoadSequence;
-      if (!this.selectedProjectId) {
+      const project = this.selectedProjectId;
+      if (!project) {
+        this._desktopRecordsProject = '';
         this.desktopRecords = []; this.desktopRecordId = ''; this.desktopOutput = {stdout:'',stderr:''};
         this.desktopTokenUsage = {project:null,intent:null};
         return;
+      }
+      if (this._desktopRecordsProject !== project) {
+        this._desktopRecordsProject = project;
+        this.desktopRecords = []; this.desktopRecordId = ''; this.desktopRecordsLinked = false;
+        this.desktopTokenUsage = {project:null,intent:null};
+        this.desktopOutput = {stdout:'',stderr:''};
       }
       let intent = '';
       if (this.selectedNode?.type === 'intent') intent = this.selectedNode.id;
       else if (this.selectedNode?.type === 'fact') intent = this.getProducingIntent(this.selectedFactId())?.id || '';
       try {
-        const response = await fetch(`/desktop/projects/${encodeURIComponent(this.selectedProjectId)}/runs?intent_id=${encodeURIComponent(intent)}`);
+        const response = await fetch(`/desktop/projects/${encodeURIComponent(project)}/runs?intent_id=${encodeURIComponent(intent)}`);
         if (!response.ok) throw new Error('读取阶段失败');
         const data = await response.json();
         if (sequence !== this._desktopLoadSequence) return;
-        this.desktopRecords = data.records; this.desktopRecordsLinked = data.node_linked;
+        this.desktopRecords = data.records || []; this.desktopRecordsLinked = data.node_linked;
         this.desktopTokenUsage = data.token_usage || {project:null,intent:null};
         if (!this.desktopRecords.some(r => r.record_id === this.desktopRecordId)) this.desktopRecordId = this.desktopRecords[0]?.record_id || '';
         await this.loadDesktopRecord();
-      } catch (e) { if (sequence === this._desktopLoadSequence) this.desktopOutput = {stdout:desktopError(e, '读取阶段记录失败'),stderr:''}; }
+      } catch (e) {
+        if (sequence === this._desktopLoadSequence) {
+          this.desktopRecords = []; this.desktopRecordId = '';
+          this.desktopTokenUsage = {project:null,intent:null};
+          this.desktopOutput = {stdout:desktopError(e, '读取阶段记录失败'),stderr:''};
+        }
+      }
     },
     desktopFindingPath() {
       if (!this.selectedProjectId || this.selectedNode?.type !== 'fact') return '';
@@ -357,11 +371,22 @@ window.cairnApp = function () {
     },
     async loadDesktopRecord() {
       const sequence = ++this._desktopOutputSequence;
+      const project = this.selectedProjectId;
       this.desktopOutput = {stdout:'',stderr:''};
       if (!this.desktopRecordId) return;
-      const response = await fetch(`/desktop/projects/${encodeURIComponent(this.selectedProjectId)}/runs/${encodeURIComponent(this.desktopRecordId)}`);
-      const data = await response.json();
-      if (sequence === this._desktopOutputSequence) this.desktopOutput = response.ok ? data : {stdout:data.detail,stderr:''};
+      try {
+        const response = await fetch(`/desktop/projects/${encodeURIComponent(project)}/runs/${encodeURIComponent(this.desktopRecordId)}`);
+        let data = {};
+        try { data = await response.json(); } catch (error) {
+          if (sequence === this._desktopOutputSequence) this.desktopOutput = {stdout:'读取阶段记录失败：服务返回了无法解析的内容',stderr:''};
+          return;
+        }
+        if (sequence === this._desktopOutputSequence) {
+          this.desktopOutput = response.ok ? data : {stdout:data.detail || '读取阶段记录失败',stderr:''};
+        }
+      } catch (e) {
+        if (sequence === this._desktopOutputSequence) this.desktopOutput = {stdout:desktopError(e, '读取阶段记录失败'),stderr:''};
+      }
     },
     async openDesktopFolder(recordId) {
       try {

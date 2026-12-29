@@ -2,6 +2,7 @@ function initReportWriter({field:f,call,current,run,fileData,display,getQuestion
   const dialog=f('writer'), body=f('body'), state=f('save-state'), live=f('live');
   let data, scope, section, timer, dirty, saving, folder, working, generation=0;
   const photos=new Map();
+  const eventTime = entry => typeof entry?.time==='string' ? entry.time : '';
   function node(tag,text) {
     const el=document.createElement(tag);
     el.textContent=text;
@@ -55,11 +56,11 @@ function initReportWriter({field:f,call,current,run,fileData,display,getQuestion
   f('zoom-remove').onclick=()=>{delete data.crops[key];zoom.close();changed();};
   function preview() {
     const scroll=live.scrollTop;
-    live.replaceChildren(node('h2',getQuestion().title),node('small',data.project));
+    live.replaceChildren(node('h2',getQuestion()?.title || ''),node('small',data.project || ''));
     for(const line of data.info) live.append(node('p',line));
     let figure=0;
     data.fields.forEach(([title],i)=>{
-      const text=data.sections[i];
+      const text=data.sections[i] || '';
       const selected=data.proofs.filter(id=>(data.layout[id]?.[0] ?? 2)===i);
       if(!text.trim() && !selected.length)return;
       live.append(node('h3',title),node('p',text));
@@ -68,7 +69,7 @@ function initReportWriter({field:f,call,current,run,fileData,display,getQuestion
         live.append(photo?.src ? photo.cloneNode() : node('small','正在读取截图…'));
         live.append(node('small','图 '+(++figure)+'　'+(data.layout[id]?.[1] || '操作记录')));
         if(photo?.naturalWidth){
-          const rect=data.crops[id];
+          const rect=Array.isArray(data.crops[id]) ? data.crops[id] : null;
           const edit=node('button',rect?'调整局部':'框选放大');
           edit.onclick=()=>choose(id,photo);
           live.append(edit);
@@ -140,7 +141,8 @@ function initReportWriter({field:f,call,current,run,fileData,display,getQuestion
       const row=document.createElement('label'), box=document.createElement('input'), img=new Image();
       img.alt='截图预览';
       box.type='checkbox';box.checked=data.proofs.includes(id);
-      row.append(box,img,node('span',(data.layout[id]?.[1] || (e.role==='manual'?'操作':'核验'))+' · '+e.time.slice(0,16).replace('T',' ')));
+      const stamp=eventTime(e);
+      row.append(box,img,node('span',(data.layout[id]?.[1] || (e.role==='manual'?'操作':'核验'))+' · '+(stamp?stamp.slice(0,16).replace('T',' '):'时间未知')));
       list.append(row);
       photos.set(id,img);
       box.onchange=()=>{
@@ -163,13 +165,13 @@ function initReportWriter({field:f,call,current,run,fileData,display,getQuestion
   function prepareQuotes(q, context) {
     const names={user:'我的提问',assistant:'AI 回复',note:'笔记',statement:'原始描述',
                  step:'操作记录',manual:'人工操作',verdict:'核验状态'};
-    const fromEvents=q.events.filter(e=>Object.hasOwn(names,e.role) && e.text?.trim() && e.operation!=='插入报告截图').reverse()
+    const fromEvents=q.events.filter(e=>Object.hasOwn(names,e.role) && typeof e.text==='string' && e.text.trim() && e.operation!=='插入报告截图').reverse()
       .map(e=>({...e,quoteLabel:names[e.role],source:e}));
     const fromContext=(context?.materials || []).filter(item=>item && String(item.text || '').trim())
       .map(item=>({role:'context',quoteLabel:item.label || '任务资料',text:String(item.text)}));
     entries=[...fromContext,...fromEvents];
     f('quote').hidden=!entries.length;
-    list.replaceChildren(...entries.map((e,i)=>new Option((e.quoteLabel || names[e.role] || '资料')+' · '+e.text.trim().replace(/\s+/g,' ').slice(0,48),i)));
+    list.replaceChildren(...entries.map((e,i)=>new Option((e.quoteLabel || names[e.role] || '资料')+' · '+String(e.text||'').trim().replace(/\s+/g,' ').slice(0,48),i)));
   }
   function checkQuote(){
     const over=body.value.length+insertion.length+excerpt.value.length-body.maxLength;
@@ -253,7 +255,7 @@ function initReportWriter({field:f,call,current,run,fileData,display,getQuestion
     scope=current();
     const q=getQuestion();
     data=await call('report_read',scope);
-    data.crops ||= {};
+    if(!data.crops || typeof data.crops!=='object' || Array.isArray(data.crops))data.crops={};
     let prefilled=false;
     if(context && !data.revision && !data.sections.some(Boolean)){
       const lines=[];

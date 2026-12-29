@@ -598,9 +598,11 @@ class DesktopHost:
 
     @staticmethod
     def timeline(detail):
-        rows = [(detail["project"]["created_at"], "创建项目")]
-        rows += [(i["created_at"], f"行动 {i['id']}：{i['description']}") for i in detail["intents"]]
-        rows += [(i["concluded_at"], f"完成行动 {i['id']} → {i.get('to')}")
+        rows = [(detail["project"].get("created_at"), "创建项目")]
+        rows += [(i.get("created_at"), f"行动 {i.get('id')}：{i.get('description') or ''}")
+                 for i in detail["intents"]]
+        rows += [(i.get("concluded_at"), f"完成行动 {i.get('id')} → {i.get('to')}")
                  for i in detail["intents"] if i.get("concluded_at")]
-        rows += [(h["created_at"], f"提示：{h['content']}") for h in detail["hints"]]
+        rows += [(h.get("created_at"), f"提示：{h.get('content') or ''}") for h in detail["hints"]]
+        rows = [(str(stamp or ""), str(description or "")) for stamp, description in rows]
         return "\n\n".join(f"{stamp}  {description}" for stamp, description in sorted(rows))

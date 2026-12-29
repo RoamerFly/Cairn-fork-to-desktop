@@ -45,6 +45,65 @@ def decode_base64(data):
         raise ValueError("附件内容格式无效，请重新选择文件") from exc
 
 
+def valid_file_meta(meta):
+    return (isinstance(meta, dict) and isinstance(meta.get("id"), str)
+            and isinstance(meta.get("name"), str) and isinstance(meta.get("sha256"), str)
+            and type(meta.get("size")) is int and meta["size"] >= 0
+            and isinstance(meta.get("kind"), str))
+
+
+def valid_event(event):
+    if not isinstance(event, dict) or not isinstance(event.get("role"), str):
+        return False
+    for key in ("time", "text"):
+        if key in event and not isinstance(event[key], str):
+            return False
+    if event["role"] == "step":
+        fields = event.get("fields")
+        if not isinstance(fields, dict) or any(not isinstance(value, str) for value in fields.values()):
+            return False
+    if event.get("proof") is not None and not valid_file_meta(event.get("proof")):
+        return False
+    if (event["role"] == "file" or event.get("file") is not None) and not valid_file_meta(event.get("file")):
+        return False
+    return True
+
+
+def valid_analysis(analysis):
+    if analysis is None:
+        return True
+    if not isinstance(analysis, dict):
+        return False
+    for key in ("statement", "public_statement", "source_notice", "phase", "report", "answer", "status", "mode"):
+        if analysis.get(key) is not None and not isinstance(analysis[key], str):
+            return False
+    for key in ("files", "environment_links", "candidates"):
+        values = analysis.get(key)
+        if values is not None and (not isinstance(values, list) or any(not isinstance(item, str) for item in values)):
+            return False
+    offsets = analysis.get("offsets")
+    if offsets is not None and (not isinstance(offsets, dict) or any(
+            not isinstance(key, str) or type(value) is not int for key, value in offsets.items())):
+        return False
+    if analysis.get("revision") is not None and type(analysis["revision"]) is not int:
+        return False
+    return True
+
+
+def valid_question(q, ident):
+    if (not isinstance(q, dict) or q.get("id") != ident
+            or not isinstance(q.get("events"), list)
+            or any(not valid_event(event) for event in q["events"])
+            or not isinstance(q.get("title"), str) or not isinstance(q.get("created"), str)
+            or not valid_analysis(q.get("analysis"))
+            or ("draft" in q and not isinstance(q["draft"], str))
+            or (q.get("step_draft") is not None and not isinstance(q.get("step_draft"), dict))
+            or (q.get("draft_image") is not None and not isinstance(q.get("draft_image"), str))
+            or ("session" in q and not isinstance(q["session"], str))):
+        return False
+    return True
+
+
 def required_text(value, limit):
     if not isinstance(value, str) or not value.strip() or len(value) > limit:
         raise ValueError(f"请输入 1 至 {limit} 个字符")
@@ -290,10 +349,21 @@ class ContestNotebook:
                     loaded = json.loads(self.index.read_text(encoding="utf-8"))
                     sessions = loaded.get("sessions") if isinstance(loaded, dict) else None
                     if (isinstance(sessions, list) and sessions
-                            and all(isinstance(item, dict) and isinstance(item.get("id"), str) for item in sessions)):
+                            and all(isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"]
+                                    for item in sessions)):
+                        normalized = []
+                        for item in sessions:
+                            entry = {**item}
+                            if not isinstance(entry.get("name"), str) or not entry["name"].strip():
+                                entry["name"] = "未命名项目"
+                            for key in ("team", "player", "student_id", "start", "end", "deadline"):
+                                if not isinstance(entry.get(key), str):
+                                    entry[key] = ""
+                            normalized.append(entry)
                         active = loaded.get("active")
-                        if not isinstance(active, str) or not any(item["id"] == active for item in sessions):
-                            loaded["active"] = sessions[0]["id"]
+                        if not isinstance(active, str) or not any(item["id"] == active for item in normalized):
+                            active = normalized[0]["id"]
+                        loaded = {**loaded, "active": active, "sessions": normalized}
                         loaded_state = loaded
                 except (OSError, UnicodeDecodeError, ValueError):
                     loaded_state = None
@@ -328,8 +398,24 @@ class ContestNotebook:
         if path.exists():
             try:
                 draft = json.loads(path.read_text(encoding="utf-8"))
-                if (isinstance(draft, dict) and isinstance(draft.get("sections"), list)
-                        and isinstance(draft.get("proofs"), list) and isinstance(draft.get("revision"), int)):
+                if (isinstance(draft, dict)
+                        and isinstance(draft.get("sections"), list)
+                        and len(draft["sections"]) == len(SECTIONS)
+                        and all(isinstance(text, str) for text in draft["sections"])
+                        and isinstance(draft.get("proofs"), list)
+                        and all(isinstance(item, str) for item in draft["proofs"])
+                        and type(draft.get("revision")) is int):
+                    crops = draft.get("crops")
+                    if isinstance(crops, dict):
+                        draft["crops"] = {
+                            key: rect for key, rect in crops.items()
+                            if key in draft["proofs"]
+                            and isinstance(rect, list) and len(rect) == 4
+                            and all(type(n) is int and 0 <= n <= 10000 for n in rect)
+                            and rect[2] - rect[0] >= 100 and rect[3] - rect[1] >= 100
+                        }
+                    else:
+                        draft["crops"] = {}
                     return draft
                 raise ValueError("invalid report")
             except (OSError, UnicodeDecodeError, ValueError):
@@ -344,11 +430,7 @@ class ContestNotebook:
             raise ValueError("对话不存在或已被删除")
         try:
             q = json.loads(path.read_text(encoding="utf-8"))
-            if (not isinstance(q, dict) or q.get("id") != ident
-                    or not isinstance(q.get("events"), list)
-                    or any(not isinstance(e, dict) or not isinstance(e.get("role"), str) for e in q["events"])
-                    or not isinstance(q.get("title"), str) or not isinstance(q.get("created"), str)
-                    or (q.get("analysis") is not None and not isinstance(q.get("analysis"), dict))):
+            if not valid_question(q, ident):
                 raise ValueError("invalid question")
         except (OSError, UnicodeDecodeError, ValueError):
             backup = quarantine_file(path)
@@ -365,11 +447,11 @@ class ContestNotebook:
             analysis.update(status="stopped", phase="上次分析中断", finished=now())
             events.append(dict(role="note", text="上次分析中断", time=now(), turn=uuid4().hex))
             self.save(q)
-        if events and events[-1]["role"] == "user" and ident not in self.busy:
+        if events and events[-1].get("role") == "user" and ident not in self.busy:
             # A previous process exited between saving the prompt and saving the reply.
-            q["draft"] = q["draft"] or events[-1]["text"]
+            q["draft"] = q["draft"] or str(events[-1].get("text") or "")
             q["draft_image"] = events[-1].get("image_id")
-            events.append({"time": now(), "turn": events[-1]["turn"], "role": "error",
+            events.append({"time": now(), "turn": events[-1].get("turn"), "role": "error",
                            "text": "恢复时未找到这次提问的回复，请核对后手动重试。"})
             self.save(q)
         return q
@@ -419,7 +501,7 @@ class ContestNotebook:
             if not isinstance(ident, str) or not ident:
                 raise ValueError("缺少对话编号（id）")
             question = self.read(ident)
-            sid = body.get("session", self.state["active"])
+            sid = body.get("session") or self.state["active"]
             self.session(sid)
             if question["session"] != sid:
                 raise ValueError("项目与主题不匹配")
@@ -465,7 +547,7 @@ class ContestNotebook:
             if ident in self.busy:
                 raise ValueError("当前主题正在处理")
             q = self.read(ident)
-            sid = body.get("session", q["session"])
+            sid = body.get("session") or q["session"]
             self.session(q["session"])
             if q["session"] != sid:
                 raise ValueError("项目与主题不匹配")
@@ -513,7 +595,7 @@ class ContestNotebook:
                 reply = model_reply(key, model, messages, thinking)
             except ValueError as exc:
                 reply = dict(role="error", text=str(exc))
-            reply["estimate"] = estimate({**reply, "time":events[-1]["time"], "model":model})
+            reply["estimate"] = estimate({**reply, "time":events[-1].get("time"), "model":model})
             events.append(dict(time=now(), turn=turn, automatic=phase, thinking=thinking,
                                duration_ms=round((time.monotonic()-started)*1000), **reply))
             checkpoint(phase)
@@ -625,7 +707,7 @@ class ContestNotebook:
                 return self.state
             if action in {"new_session", "save_session", "select"}:
                 return self.configure(body)
-            sid = body.get("session", self.state["active"])
+            sid = body.get("session") or self.state["active"]
             session = self.session(sid)
             if action == "usage":
                 questions = self.questions(sid)
@@ -814,7 +896,7 @@ class ContestNotebook:
             if reply["role"] == "error":
                 question["draft"] = content
                 question["draft_image"] = event.get("image_id")
-            reply["estimate"] = estimate({**reply, "time": events[-1]["time"], "model": model})
+            reply["estimate"] = estimate({**reply, "time": events[-1].get("time"), "model": model})
             events.append({"time": now(), "turn": turn, "thinking": thinking,
                            "duration_ms": round((time.monotonic() - started) * 1000), **reply})
             with self.guard:

@@ -7,7 +7,14 @@ const contestPage = (() => {
 
   let pending = null, previewData, stepTimer, meterRequest = 0;
   const stepValues = () => Object.fromEntries(new FormData(field('step-form')));
-  const files = () => (question?.events || []).filter(e => e.file).map(e => e.file);
+  const files = () => (question?.events || []).filter(e => e.file && typeof e.file === 'object').map(e => e.file);
+  const eventTime = value => typeof value === 'string' ? value : '';
+  function formatTime(value) {
+    const text = eventTime(value);
+    if (!text) return '';
+    const parsed = new Date(text);
+    return Number.isNaN(parsed.getTime()) ? '' : parsed.toLocaleString();
+  }
   const pendingKey = () => pending?.id || null;
   const price = v => '¥' + Number(v).toFixed(6);
 
@@ -163,7 +170,7 @@ const contestPage = (() => {
   }
   const steps = () => question.events.filter(e => e.role === 'step');
   function revisions(name) {
-    const options = steps().map((e,i) => new Option('V'+(i+1)+' · '+(e.fields?.operation || e.fields?.status || e.time).slice(0,70), e.turn));
+    const options = steps().map((e,i) => new Option('V'+(i+1)+' · '+(e.fields?.operation || e.fields?.status || eventTime(e.time)).slice(0,70), e.turn));
     field(name).replaceChildren(new Option('不关联版本',''),...options);
     field(name).selectedIndex = options.length;
   }
@@ -658,7 +665,7 @@ const contestPage = (() => {
     field('heading').textContent = record?.title || '新对话';
     field('text').value = record?.draft || '';
     setDraftStatus(record?.draft ? '已恢复草稿' : '');
-    if (record) picker.selectedOptions[0].text = record.title + (record.draft.trim() ? ' · 草稿' : '');
+    if (record) picker.selectedOptions[0].text = record.title + ((record.draft || '').trim() ? ' · 草稿' : '');
     clearExport();
     const list = field('events');
     list.replaceChildren();
@@ -673,13 +680,13 @@ const contestPage = (() => {
     for (const [eventIndex,e] of events.entries()) {
       const row = document.createElement('article');
       row.className = e.role;
-      const info = [e.native ? '本地 Python' : e.imported ? '外部运行记录' : names[e.role], new Date(e.time).toLocaleString(), e.model];
+      const info = [e.native ? '本地 Python' : e.imported ? '外部运行记录' : names[e.role], formatTime(e.time), e.model];
       if (e.role === 'user') turns++;
       if ('thinking' in e) info.push(e.thinking ? '深度思考' : '普通模式');
       if ('duration_ms' in e) info.push((e.duration_ms / 1000).toFixed(2) + ' s');
       if (e.image_id) info.push('原图 · ' + (files().find(f => f.id === e.image_id)?.name || ''));
       if (e.estimate) info.push((e.estimate.peak ? '高峰' : '空闲') + '约 ' + price(e.estimate.cny));
-      if (e.usage?.total_tokens) tokens += e.usage.total_tokens;
+      if (typeof e.usage?.total_tokens === 'number' && Number.isFinite(e.usage.total_tokens)) tokens += e.usage.total_tokens;
       if(e.wp_screen)continue;
       if(record?.analysis && (e.automatic || e.report || ['step','verdict'].includes(e.role) ||
           (e.role==='manual' && record.analysis.status!=='saved') ||
@@ -694,14 +701,14 @@ const contestPage = (() => {
       }
       if (e.role === 'step') {
         const details = document.createElement('details');
-        details.append(element('summary', 'V'+(e.revision || steps().indexOf(e)+1)+' · '+(e.native ? e.fields.status : e.fields?.operation || e.fields?.status || '查看操作及输出')),
-          element('p', e.text));
+        details.append(element('summary', 'V'+(e.revision || steps().indexOf(e)+1)+' · '+(e.native ? (e.fields?.status || '') : e.fields?.operation || e.fields?.status || '查看操作及输出')),
+          element('p', e.text ?? ''));
         row.append(details);
       } else if (e.role === 'statement') {
         const details = document.createElement('details');
-        details.append(element('summary', '查看任务描述'), element('p', e.text));
+        details.append(element('summary', '查看任务描述'), element('p', e.text ?? ''));
         row.append(details);
-      } else row.append(element('p', e.text));
+      } else if (e.text !== undefined && e.text !== null) row.append(element('p', e.text));
       if(e.role==='user' && !e.automatic)analysis.historySources(row,e.text);
       if (e.proof) {
         const view = element('button', e.role === 'manual' ? '查看操作截图' : '查看核验截图');

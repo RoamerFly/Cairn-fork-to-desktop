@@ -46,7 +46,7 @@ function createAnalysis({field,call,current,fileData,display,run,create,editor,g
   }
   async function showOutput(q,shots) {
     if(!shots)return;
-    const step=q.events.findLast(e=>e.role==='step' && e.automatic && (!q.analysis.revision || e.revision===q.analysis.revision) && e.fields?.stdout?.trim());
+    const step=q.events.findLast(e=>e.role==='step' && e.automatic && (!q.analysis?.revision || e.revision===q.analysis.revision) && e.fields?.stdout?.trim());
     if(!step)return;
     const text=step.fields.stdout.trim();
     f('abort').hidden=true;
@@ -278,7 +278,7 @@ function createAnalysis({field,call,current,fileData,display,run,create,editor,g
     if(state)f('talk-pane').classList.remove('empty');
     f('question').textContent=running ? (hasEnvironment(state.statement)?q.title:state.statement) : '';
     f('public-text').textContent=running ? state.public_statement || state.source_notice ||
-      q.events.filter(e=>e.file).map(e=>e.file.name).join('、') : '';
+      q.events.filter(e=>e.file).map(e=>e.file?.name || '').join('、') : '';
     const verdict=q?.events?.findLast(e=>e.role==='verdict' && e.answer===state?.answer);
     let status='';
     if(running){
@@ -297,13 +297,13 @@ function createAnalysis({field,call,current,fileData,display,run,create,editor,g
       const runs=q.events.filter(e=>e.role==='step' && e.automatic);
       const pending=runs.filter(e=>e.unverified_count).map(e=>'V'+String(e.revision).padStart(3,'0'));
       const files=q.events.filter(e=>e.file && state.files?.includes(e.file.id));
-      f('public-text').textContent=files.map(e=>e.file.name+' · '+e.file.kind).join('、');
+      f('public-text').textContent=files.map(e=>(e.file?.name || '')+' · '+(e.file?.kind || '')).join('、');
       const ok=runs.filter(e=>e.fields?.status==='exit 0').length;
       status=[state.status==='failed'?'未确认结果':'已停止',state.attempts?state.attempts+' 轮分析':'',runs.length?'运行 '+runs.length+' 次，正常退出 '+ok+' 次':'尚未运行脚本'].filter(Boolean).join(' · ')+
         (state.status==='failed' && status?'。'+status:'')+(pending.length?' 待核对版本 '+pending.join('、')+'。':'')+(runs.length?' 在 Python 中选择运行版本，可引用到 WP。':'');
     }
     if(saved){
-      const names=q.events.filter(e=>e.file).map(e=>e.file.name+' · '+e.file.size+' B');
+      const names=q.events.filter(e=>e.file).map(e=>(e.file?.name || '')+' · '+(e.file?.size ?? '')+' B');
       f('public-text').textContent=names.join('、');
       if(state.environment_links?.length && !state.files?.length){
         const count=q.events.filter(e=>e.role==='manual' && !e.wp_screen).length;

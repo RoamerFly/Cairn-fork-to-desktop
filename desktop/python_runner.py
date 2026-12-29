@@ -91,7 +91,7 @@ class ProcessTree:
                 lib.CloseHandle(self.job)
             proc.kill()
             proc.wait()
-            raise OSError(f"无法管理 Python 子进程，系统错误 {err}")
+            raise ValueError(f"无法管理 Python 子进程，系统错误 {err}")
 
     def close(self):
         if WINDOWS:
@@ -127,13 +127,18 @@ def execute(question, source, cancel):
             (path / "main.py").write_bytes(source["code"].encode("utf8"))
             env = environment()
             runner = Path(__file__).with_name("capture_run.py")
-            snapshot = subprocess.run([exe, "-I", "-B", "-X", "utf8", "-c",
-                                       "import runpy,sys;print(runpy.run_path(sys.argv[1])['dependencies']())",
-                                       str(runner)], cwd=tmp, env=env, stdin=subprocess.DEVNULL,
-                                      capture_output=True, timeout=10, creationflags=flags)
+            try:
+                snapshot = subprocess.run([exe, "-I", "-B", "-X", "utf8", "-c",
+                                           "import runpy,sys;print(runpy.run_path(sys.argv[1])['dependencies']())",
+                                           str(runner)], cwd=tmp, env=env, stdin=subprocess.DEVNULL,
+                                          capture_output=True, timeout=10, creationflags=flags)
+            except subprocess.TimeoutExpired as exc:
+                raise ValueError("Python 环境检查超时，请关闭占用资源的程序后重试。") from exc
+            except OSError as exc:
+                raise ValueError("无法启动 Python 解释器，请确认 Python 环境完整可用。") from exc
             if snapshot.returncode:
                 raise ValueError("Python 环境检查失败：" + snapshot.stderr.decode("utf8", "replace")[:600])
-            fields["dependencies"] = snapshot.stdout.decode("utf8").replace("\r\n", "\n").rstrip()
+            fields["dependencies"] = snapshot.stdout.decode("utf8", "replace").replace("\r\n", "\n").rstrip()
             if cancel.is_set():
                 fields["status"] = "已停止"
                 return fields
@@ -184,7 +189,9 @@ def execute(question, source, cancel):
                     for thread in threads:
                         thread.join()
                 fields["status"] = ("输出超限" if overflow.is_set() else reason or f"exit {proc.returncode}")
-    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+    except OSError:
+        fields.update(status="启动失败", stderr="无法启动 Python 进程，请检查用户权限或系统资源。")
+    except (ValueError, subprocess.SubprocessError) as exc:
         fields.update(status="启动失败", stderr=str(exc))
     finally:
         fields["elapsed"] = f"{time.monotonic() - started:.2f} s"

@@ -44,10 +44,10 @@ function createEditor({field, call, current, files, fileData, display, run, getQ
   }
   function renderOutput() {
     for (const stream of streams) get(stream).setAttribute('aria-pressed', String(output===stream));
-    get('console').textContent = selected?.fields[output] || '';
+    get('console').textContent = selected?.fields?.[output] || '';
     get('console').scrollTop = 0;
     get('outcome').textContent = executing ? '运行中…' : selected ?
-      ['V'+selected.revision, selected.fields.status, selected.fields.elapsed].filter(Boolean).join(' · ') : '';
+      ['V'+selected.revision, selected.fields?.status, selected.fields?.elapsed].filter(Boolean).join(' · ') : '';
   }
   for (const stream of streams) get(stream).onclick = () => {output=stream; renderOutput();};
   function load(event) {
@@ -69,8 +69,10 @@ function createEditor({field, call, current, files, fileData, display, run, getQ
     activeId = record?.id;
     const runs = revisions().reverse(), file = input.value;
     input.replaceChildren(new Option('无输入附件',''),...files().map(f=>new Option(f.name,f.id)));
-    versions.replaceChildren(new Option('编辑中',''),...runs.map(e=>
-      new Option(['V'+e.revision,e.fields.status || e.fields.operation,e.time.slice(11,19)].filter(Boolean).join('  ·  '),e.turn)));
+    versions.replaceChildren(new Option('编辑中',''),...runs.map(e=>{
+      const stamp=typeof e.time==='string'?e.time:'';
+      return new Option(['V'+e.revision,e.fields?.status || e.fields?.operation,stamp.slice(11,19)].filter(Boolean).join('  ·  '),e.turn);
+    }));
     if (!record) pane(false);
     if (changed || executing || (record?.analysis && runs[0] && !drafts.has(activeId) && !get('talk-pane').hidden)) {
       if (executing) drafts.delete(activeId);

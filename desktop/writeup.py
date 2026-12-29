@@ -32,7 +32,9 @@ def paragraphs(profile, topics):
     for index, topic in enumerate(topics or [{}], 1):
         title = clean(topic.get("title", "")) or "〔填写任务名称〕"
         yield "Heading1", f"{index:02d}　{title}"
-        files = [clean(e["file"]["name"]) for e in topic.get("events", []) if e["role"] == "file"]
+        files = [clean(e["file"]["name"]) for e in topic.get("events", [])
+                 if e.get("role") == "file" and isinstance(e.get("file"), dict)
+                 and isinstance(e["file"].get("name"), str)]
         yield "Normal", "任务类别　________　　 附件　" + ("、".join(files) or "________")
         for head, prompt in SECTIONS:
             yield "Heading2", head
@@ -139,7 +141,10 @@ def process_sections(topic, analysis):
     events = topic["events"]
     runs = [e for e in events if e.get("role") == "step" and e.get("automatic")]
     goal = redact_links(analysis.get("public_statement") or analysis.get("statement") or topic["title"])
-    attachments = [e["file"] for e in events if e.get("file") and e["file"]["id"] in (analysis.get("files") or [])]
+    attachments = [e["file"] for e in events if isinstance(e.get("file"), dict)
+                   and e["file"].get("id") in (analysis.get("files") or [])
+                   and isinstance(e["file"].get("name"), str) and type(e["file"].get("size")) is int
+                   and isinstance(e["file"].get("kind"), str)]
     lines = []
     for file in attachments:
         lines.append(f'输入文件　{clean(file["name"])}（{file["size"]} 字节，{file["kind"]}）')
@@ -233,7 +238,9 @@ def report_info(profile, topic):
     fields = (("team", "团队"), ("player", "姓名"), ("student_id", "编号"))
     author = "　　".join(label + "　" + value for key, label in fields
                        if (value := clean(profile.get(key, ""))))
-    files = [clean(e["file"]["name"]) for e in topic["events"] if e["role"] == "file"]
+    files = [clean(e["file"]["name"]) for e in topic["events"]
+             if e.get("role") == "file" and isinstance(e.get("file"), dict)
+             and isinstance(e["file"].get("name"), str)]
     return ([author] if author else []) + (["附件　" + "、".join(files)] if files else [])
 
 

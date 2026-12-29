@@ -79,3 +79,17 @@ class PythonRuns(unittest.TestCase):
             worker.join(5)
         self.assertFalse(worker.is_alive())
         self.assertEqual(self.call("read")["events"][-1]["fields"]["status"],"已停止")
+
+    def test_environment_check_failures_are_reported_in_chinese(self):
+        import subprocess
+        with patch("python_runner.subprocess.run",
+                   side_effect=subprocess.TimeoutExpired(cmd="python", timeout=10)):
+            result = self.call("python_run", code="print(1)")
+        fields = result["events"][-1]["fields"]
+        self.assertEqual(fields["status"], "启动失败")
+        self.assertIn("环境检查超时", fields["stderr"])
+        with patch("python_runner.subprocess.run", side_effect=OSError("no python")):
+            result = self.call("python_run", code="print(1)")
+        fields = result["events"][-1]["fields"]
+        self.assertEqual(fields["status"], "启动失败")
+        self.assertIn("无法启动 Python 解释器", fields["stderr"])

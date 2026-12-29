@@ -4,7 +4,7 @@ import base64
 import hashlib
 import re
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from uuid import uuid4
 
 from core import data_root
@@ -66,21 +66,31 @@ def summarize(questions):
     cost = Decimal(0)
     for q in questions:
         for e in q["events"]:
-            if e["role"] not in ("assistant", "error"):
+            if e.get("role") not in ("assistant", "error"):
                 continue
             total["calls"] += 1
             usage = e.get("usage")
             tokens = usage.get("total_tokens") if isinstance(usage, dict) else 0
             if isinstance(tokens, int) and not isinstance(tokens, bool) and tokens > 0:
                 total["tokens"] += tokens
-            billing = e.get("estimate") or estimate(e)
+            billing = e.get("estimate")
+            if not isinstance(billing, dict):
+                billing = estimate(e)
             if not billing:
                 total["unpriced"] += 1
                 continue
-            for k in ("cached", "uncached", "output"):
-                total[k] += billing[k]
-            total["unknown_cache"] += int(billing["cache_unknown"])
-            cost += Decimal(billing["cny"])
+            values = [billing.get(k) for k in ("cached", "uncached", "output")]
+            try:
+                cny = Decimal(str(billing.get("cny")))
+            except (InvalidOperation, ValueError):
+                cny = None
+            if any(type(v) is not int or v < 0 for v in values) or cny is None or not cny.is_finite():
+                total["unpriced"] += 1
+                continue
+            for k, v in zip(("cached", "uncached", "output"), values):
+                total[k] += v
+            total["unknown_cache"] += int(bool(billing.get("cache_unknown")))
+            cost += cny
     return {**total, "cny": str(cost), "source": PRICE_SOURCE}
 
 
@@ -131,8 +141,9 @@ def stage_input(q, meta):
 
 def file_info(q, fid):
     for e in q["events"]:
-        if e["role"] == "file" and e["file"]["id"] == fid:
-            return e["file"]
+        meta = e.get("file")
+        if e.get("role") == "file" and isinstance(meta, dict) and meta.get("id") == fid:
+            return meta
     raise ValueError("当前主题没有这个附件")
 
 
@@ -217,7 +228,7 @@ def preview(q, fid):
 
 def message(q, event, model):
     from question_source import redact_links
-    text = redact_links(event["text"])
+    text = redact_links(event.get("text") or "")
     if event.get("image_id"):
         if model not in ("deepseek-flash", "deepseek-v4-flash"):
             raise ValueError("本轮或历史包含图片，请切换至 deepseek-flash 或新建纯文本主题。")

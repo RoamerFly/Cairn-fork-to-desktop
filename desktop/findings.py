@@ -202,10 +202,18 @@ def generate_finding(project_id: str, fact_id: str, detail: dict, key: str, mode
     generated_at = datetime.now(timezone.utc).isoformat()
     report = {"fact_id": fact_id, "source_hash": _source_hash(fact, intent),
               "generated_at": generated_at, "model": model, "findings": findings}
-    path.parent.mkdir(parents=True, exist_ok=True)
     staged = path.with_suffix(".json.tmp")
-    staged.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-    staged.replace(path)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        staged.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+        staged.replace(path)
+    except OSError as exc:
+        raise ValueError("无法保存漏洞整理结果，请检查数据目录权限或磁盘空间。") from exc
+    finally:
+        try:
+            staged.unlink(missing_ok=True)
+        except OSError:
+            pass
 
     _record_usage(path, fact_id, intent, usages, started, "ok")
     return {"available": True, "findings": findings, "generated_at": generated_at, "model": model}

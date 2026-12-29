@@ -2,6 +2,7 @@
 import csv
 import io
 import json
+import math
 import re
 from pathlib import Path
 
@@ -128,6 +129,8 @@ def parse_table(name, text):
         rows = [[r.get(k) for k in columns] for r in records]
         if any(isinstance(v, (list, dict)) for row in rows for v in row):
             raise ValueError("JSON 只支持平面记录")
+        if any(isinstance(v, float) and not math.isfinite(v) for row in rows for v in row):
+            raise ValueError("JSON 中的数字必须是有限值，不能包含 NaN 或 Infinity")
     elif ext in (".txt", ".log", ".md"):
         columns = ["line_no", "text"]
         rows = [[i, line] for i, line in enumerate(text.splitlines(), 1)]
