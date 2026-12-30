@@ -68,11 +68,15 @@ class DesktopService:
             entry = f"[{datetime.now():%Y-%m-%d %H:%M:%S}] {message.rstrip()}"
             self.logs.append(entry)
             self.log_revision += 1
-            self.log_path.parent.mkdir(parents=True, exist_ok=True)
-            if self.log_path.is_file() and self.log_path.stat().st_size > 2_000_000:
-                self.log_path.replace(self.log_path.with_suffix(".previous.log"))
-            with self.log_path.open("a", encoding="utf-8") as stream:
-                stream.write(entry + "\n")
+            try:
+                self.log_path.parent.mkdir(parents=True, exist_ok=True)
+                if self.log_path.is_file() and self.log_path.stat().st_size > 2_000_000:
+                    self.log_path.replace(self.log_path.with_suffix(".previous.log"))
+                with self.log_path.open("a", encoding="utf-8") as stream:
+                    stream.write(entry + "\n")
+            except OSError:
+                # A read-only or full disk must not break status polling or actions.
+                pass
 
     def status(self, known_log_revision=None):
         with self.lock:
@@ -92,7 +96,10 @@ class DesktopService:
             desktop = self.docker_desktop_path()
             if desktop is None:
                 raise RuntimeError(docker_desktop_diagnostic())
-            os.startfile(desktop)
+            try:
+                os.startfile(desktop)
+            except OSError as exc:
+                raise RuntimeError("无法打开 Docker Desktop，请手动启动后重试。") from exc
             return {"accepted": True}
         if name in {"open_output", "open_storage", "open_project", "open_run"}:
             folder = storage_root() if name == "open_storage" else output_root()
@@ -110,8 +117,11 @@ class DesktopService:
                 if not record:
                     raise ValueError("阶段记录不存在")
                 folder = Path(record["directory"])
-            folder.mkdir(parents=True, exist_ok=True)
-            os.startfile(folder)
+            try:
+                folder.mkdir(parents=True, exist_ok=True)
+                os.startfile(folder)
+            except OSError as exc:
+                raise RuntimeError("无法打开本地文件夹，请检查路径和权限。") from exc
             return {"accepted": True}
         if name == "cancel":
             self.cancel_operation()
@@ -192,7 +202,10 @@ class DesktopService:
         if desktop is None:
             raise RuntimeError(f"{self.docker[1]}。{docker_desktop_diagnostic()}")
         self.log("正在启动 Docker Desktop，等待 Linux 引擎就绪…")
-        os.startfile(desktop)
+        try:
+            os.startfile(desktop)
+        except OSError as exc:
+            raise RuntimeError("无法打开 Docker Desktop，请手动启动后重试。") from exc
         deadline = time.monotonic() + 240
         next_log = time.monotonic() + 15
         while time.monotonic() < deadline:
@@ -316,9 +329,13 @@ class DesktopService:
         self.check()
         if self.compose_running:
             self.log("检测到部分 Compose 服务正在运行，正在重新协调并启动完整服务。")
-        installed = subprocess.run(["docker", "image", "inspect", WORKER_IMAGE],
-                                   capture_output=True, timeout=15, creationflags=CREATE_NO_WINDOW)
-        if installed.returncode:
+        installed = False
+        try:
+            installed = subprocess.run(["docker", "image", "inspect", WORKER_IMAGE],
+                                       capture_output=True, timeout=15, creationflags=CREATE_NO_WINDOW).returncode == 0
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise RuntimeError("无法检查 Worker 镜像，请确认 Docker 正在运行后重试。") from exc
+        if not installed:
             self.log("下载 Worker 工具镜像，安装后缓存复用。")
             self.command(["docker", "pull", "--platform=linux/amd64", WORKER_IMAGE], timeout=3600)
         else:

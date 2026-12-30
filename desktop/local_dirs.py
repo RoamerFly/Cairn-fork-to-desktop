@@ -96,15 +96,23 @@ def write_authorized(project_id: str, directories) -> list[str]:
     """Validate again so a deleted folder never reaches the worker mounts."""
     cleaned = normalize_directories(directories)
     path = authorized_path(project_id)
-    path.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "project_id": project_id,
         "directories": cleaned,
         "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
     staged = path.with_suffix(".tmp")
-    staged.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    staged.replace(path)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        staged.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        staged.replace(path)
+    except OSError as exc:
+        raise RuntimeError("无法保存授权目录，请检查数据目录权限或磁盘空间。") from exc
+    finally:
+        try:
+            staged.unlink(missing_ok=True)
+        except OSError:
+            pass
     return cleaned
 
 

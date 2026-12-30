@@ -129,10 +129,18 @@ def _update_preferences(path: Path, changes: dict) -> dict:
             prefs["close_behavior"] = value
     if not prefs["remember_close"]:
         prefs["close_behavior"] = "ask"
-    path.parent.mkdir(parents=True, exist_ok=True)
     staged = path.with_suffix(".tmp")
-    staged.write_text(json.dumps(prefs, ensure_ascii=False), encoding="utf-8")
-    staged.replace(path)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        staged.write_text(json.dumps(prefs, ensure_ascii=False), encoding="utf-8")
+        staged.replace(path)
+    except OSError as exc:
+        raise RuntimeError("无法保存界面偏好，请检查数据目录权限或磁盘空间。") from exc
+    finally:
+        try:
+            staged.unlink(missing_ok=True)
+        except OSError:
+            pass
     return prefs
 
 

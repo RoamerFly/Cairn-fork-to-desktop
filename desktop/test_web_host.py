@@ -622,6 +622,14 @@ class WebHostTests(unittest.TestCase):
         self.assertIn("行动 3", result)
         self.assertIn("提示：", result)
 
+    def test_preference_save_failure_is_chinese_and_cleans_temp_file(self):
+        from web_host import update_preferences
+        ui = self.fixture.root / "data" / "ui.json"
+        with patch("pathlib.Path.replace", side_effect=OSError("disk full")):
+            with self.assertRaisesRegex(RuntimeError, "无法保存界面偏好"):
+                update_preferences(ui, {"layout_mode": "elk_lr"})
+        self.assertFalse(ui.with_suffix(".tmp").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

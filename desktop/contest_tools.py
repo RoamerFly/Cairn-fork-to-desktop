@@ -199,7 +199,8 @@ def import_file(q, body, *, screenshot=False):
         raise ValueError("核验截图须为 PNG、JPEG、GIF 或 WebP 图片")
     digest = hashlib.sha256(raw).hexdigest()
     for e in q["events"]:
-        if not screenshot and e.get("file", {}).get("sha256") == digest:
+        meta = e.get("file")
+        if not screenshot and isinstance(meta, dict) and meta.get("sha256") == digest:
             raise ValueError("当前主题已导入相同内容，请从附件列表选择")
     fid = uuid4().hex
     path = file_path(q["id"], fid)
@@ -221,7 +222,10 @@ def preview(q, fid):
     if kind.startswith("image/"):
         result["image"] = data_url(meta, raw)
     elif kind != "binary":
-        text = raw.decode(kind)
+        try:
+            text = raw.decode(kind)
+        except (UnicodeError, LookupError) as exc:
+            raise ValueError("文本预览失败，请导出原文件后查看。") from exc
         result.update(text=text[:300000], length=len(text))
     return result
 
@@ -229,7 +233,7 @@ def preview(q, fid):
 def message(q, event, model):
     from question_source import redact_links
     text = redact_links(event.get("text") or "")
-    if event.get("image_id"):
+    if isinstance(event.get("image_id"), str) and event["image_id"]:
         if model not in ("deepseek-flash", "deepseek-v4-flash"):
             raise ValueError("本轮或历史包含图片，请切换至 deepseek-flash 或新建纯文本主题。")
         url = data_url(*read_file(q, event["image_id"]))

@@ -30,19 +30,23 @@ def describe(session):
 
 
 def details(e):
-    fields = [e.get("time", ""), "本地 Python" if e.get("native") else LABELS.get(e["role"], "其他记录"), e.get("model")]
+    role = e.get("role")
+    fields = [str(e.get("time") or ""), "本地 Python" if e.get("native") else LABELS.get(role, "其他记录")]
+    if isinstance(e.get("model"), str) and e["model"]:
+        fields.append(e["model"])
     if "thinking" in e:
         fields.append("深度思考" + ("开" if e["thinking"] else "关"))
     if "duration_ms" in e:
         fields.append(f'{e["duration_ms"]} ms')
     if e.get("finish_reason"):
-        fields.append("结束原因 " + e["finish_reason"])
+        fields.append("结束原因 " + str(e["finish_reason"]))
     usage = e.get("usage")
     if isinstance(usage, dict):
         fields.append(f'{usage.get("total_tokens", "未知")} tokens')
-    if e.get("estimate"):
-        fields.append(f'估算 ¥{e["estimate"]["cny"]}')
-    if e.get("image_id"):
+    estimate = e.get("estimate")
+    if isinstance(estimate, dict) and estimate.get("cny") not in (None, ""):
+        fields.append(f'估算 ¥{estimate["cny"]}')
+    if isinstance(e.get("image_id"), str) and e["image_id"]:
         fields.append("发送原图 " + e["image_id"])
     return " · ".join(filter(None, fields))
 
@@ -88,7 +92,8 @@ def export_records(session, questions, all_questions, stamp):
                 md = ["# 主题记录", block("\n".join(heading))]
                 notes = ["# 本地操作笔记", block(label)]
                 images = {}
-                for fid in dict.fromkeys(e["image_id"] for e in q["events"] if e.get("image_id")):
+                for fid in dict.fromkeys(e["image_id"] for e in q["events"]
+                                         if isinstance(e.get("image_id"), str) and e.get("image_id")):
                     meta, raw = read_file(q, fid)
                     ext = meta["kind"].split("/")[-1]
                     if ext not in {"png", "jpeg", "gif", "webp"}:
@@ -102,10 +107,11 @@ def export_records(session, questions, all_questions, stamp):
                     stamp = e.get("time", "")
                     timeline.append((stamp, f"Q{number:03}  " + header))
                     text = e.get("text", "")
-                    if e.get("system"):
+                    if isinstance(e.get("system"), str) and e["system"]:
                         text = "系统指令\n" + e["system"] + "\n\n请求\n" + text
-                    if e.get("reasoning_content"):
-                        text = "接口返回的分析\n" + e["reasoning_content"] + "\n\n" + LABELS[e["role"]] + "\n" + text
+                    if isinstance(e.get("reasoning_content"), str) and e["reasoning_content"]:
+                        text = ("接口返回的分析\n" + e["reasoning_content"] + "\n\n" +
+                                LABELS.get(e.get("role"), "其他记录") + "\n" + text)
                     txt.append(header + "\n" + text)
                     md.extend(["## " + header, block(text)])
                     if e["role"] in ("note", "step", "manual"):
@@ -125,8 +131,9 @@ def export_records(session, questions, all_questions, stamp):
                     if isinstance(tokens, int) and not isinstance(tokens, bool) and tokens > 0:
                         manifest["total_tokens"] += tokens
                 add(prefix + "record.json", encode({**q, "profile": session, "images": images, "usage": summarize([q])}))
-                if q.get("analysis", {}).get("report"):
-                    add(prefix + "复现记录.md", block(q["analysis"]["report"]))
+                analysis = q.get("analysis") if isinstance(q.get("analysis"), dict) else {}
+                if isinstance(analysis.get("report"), str) and analysis["report"]:
+                    add(prefix + "复现记录.md", block(analysis["report"]))
                 add(prefix + "记录.txt", "\n\n".join(txt))
                 add(prefix + "记录.md", "\n\n".join(md))
                 add(prefix + "操作笔记.md", "\n\n".join(notes) if len(notes) > 2 else "# 暂无操作笔记")

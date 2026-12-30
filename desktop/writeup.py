@@ -285,7 +285,8 @@ def report_rows(profile, topic, draft, staged):
                     with open_proof(raw) as im:
                         if im.width * im.height > 32000000:
                             raise ValueError("截图尺寸过大，请缩小后再导出")
-                        if not any(e.get("wp_screen") and e["proof"]["id"] == key for e in topic["events"]):
+                        if not any(e.get("wp_screen") and isinstance(e.get("proof"), dict)
+                                   and e["proof"].get("id") == key for e in topic["events"]):
                             im.thumbnail((2000, 2600))
                         im.convert("RGBA").save(path)
                         images.append((path, im.size))

@@ -234,6 +234,29 @@ class DesktopServiceTests(unittest.TestCase):
         self.assertFalse(self.service.busy)
         self.assertFalse(self.service.cancel_requested.is_set())
 
+    def test_open_failures_report_chinese_errors(self):
+        executable = Path(self.temporary.name) / "Docker Desktop.exe"
+        with patch.object(self.service, "docker_desktop_path", return_value=executable), \
+             patch("web_service.os.startfile", side_effect=OSError("boom"), create=True):
+            with self.assertRaisesRegex(RuntimeError, "无法打开 Docker Desktop"):
+                self.service.action("open_docker_desktop", {})
+            with self.assertRaisesRegex(RuntimeError, "无法打开本地文件夹"):
+                self.service.action("open_output", {})
+
+    def test_start_reports_docker_inspect_failure_in_chinese(self):
+        self.service.save({"api_key": "sk-fixture-secret", "model": "deepseek-flash"})
+        with patch("web_service.docker_available", return_value=(True, "ready")), \
+             patch("web_service.server_available", return_value=False), \
+             patch("web_service.subprocess.run", side_effect=OSError("docker missing")), \
+             patch.object(self.service, "ensure_docker"):
+            with self.assertRaisesRegex(RuntimeError, "无法检查 Worker 镜像"):
+                self.service.start({})
+
+    def test_log_write_failure_keeps_in_memory_logs(self):
+        with patch("web_service.Path.open", side_effect=OSError("disk full")):
+            self.service.log("离线日志仍保留")
+        self.assertIn("离线日志仍保留", self.service.logs[-1])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -712,6 +712,8 @@ class ContestTests(unittest.TestCase):
             {"events": [{"role": "step", "fields": {"status": 1}, "time": "x", "text": "t"}]},
             {"events": [{"role": "file", "file": "oops", "time": "x", "text": "t"}]},
             {"events": [{"role": "file", "file": {"id": "x"}, "time": "x", "text": "t"}]},
+            {"events": [{"role": "file", "file": {"id": "x", "name": "a", "sha256": "0", "size": 1,
+                                                   "kind": "text/plain"}, "time": "x", "text": "t"}]},
             {"events": [{"role": "assistant", "text": 5, "time": "x"}]},
             {"events": [], "draft": 5},
             {"events": [], "analysis": {"statement": 7}},
@@ -748,11 +750,15 @@ class ContestTests(unittest.TestCase):
         photo = {"name": "shot.png", "data": base64.b64encode(buf.getvalue()).decode()}
         event = self.call("manual", id=q, operation="内部记录", screenshot=photo)["events"][-1]
         proof = event["proof"]["id"]
+        record = self.call("read", id=q)
+        record["events"].append({"role": "note", "text": "dirty screen flag",
+                                 "time": "2026-01-01T10:00:00+08:00", "wp_screen": "开始分析"})
+        self.book.save(record)
         path = self.book.report_path(q)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({
             "sections": ["正文", "", "", ""],
-            "proofs": [proof],
+            "proofs": [proof, "ghost", proof],
             "crops": {
                 proof: [0, 0, 200, 150],
                 "not-a-proof": [0, 0, 200, 150],
@@ -762,6 +768,7 @@ class ContestTests(unittest.TestCase):
             "revision": 3,
         }), encoding="utf-8")
         draft = self.call("report_read", id=q)
+        self.assertEqual(draft["proofs"], [proof])
         self.assertEqual(draft["crops"], {proof: [0, 0, 200, 150]})
         out = Path(self.call("report_export", id=q, revision=3)["path"])
         self.assertIn("detail-1.png", (out / "WP.md").read_text("utf8"))
@@ -800,3 +807,67 @@ class ContestTests(unittest.TestCase):
         self.assertEqual((summary["cached"], summary["uncached"], summary["output"]), (1, 2, 3))
         self.assertEqual(summary["unknown_cache"], 1)
         self.assertEqual(summary["cny"], "1.5")
+
+    def test_draft_image_and_null_file_records_are_safe(self):
+        import base64
+        from pathlib import Path
+        q = self.call("create", title="脏附件")["id"]
+        for bad in (0, False, [], {}):
+            with self.assertRaisesRegex(ValueError, "请选择图片"):
+                self.call("draft", id=q, text="草稿", image_id=bad)
+            self.assertFalse(self.call("read", id=q).get("draft_image"))
+        self.call("draft", id=q, text="正常", image_id="")
+        self.assertEqual(self.call("read", id=q)["draft_image"], None)
+        self.call("import", id=q, name="a.txt", data=base64.b64encode(b"a").decode())
+        record = self.call("read", id=q)
+        record["events"].append({"role": "note", "text": "旧记录", "file": None,
+                                 "time": "2026-01-01T10:00:00+08:00"})
+        self.book.save(record)
+        self.call("import", id=q, name="b.txt", data=base64.b64encode(b"b").decode(), stage=True)
+        self.assertTrue(Path(self.call("input_directory", id=q)["path"]).is_dir())
+        result = self.call("append_runs", id=q, runs=[{"code": "print(1)", "stdout": "1"}],
+                           attachment={"name": "b.txt", "data": base64.b64encode(b"b").decode()})
+        self.assertEqual(result["events"][-1]["fields"]["code"], "print(1)")
+        self.call("import", id=q, name="c.bin", data=base64.b64encode(b"abc").decode())
+        record = self.call("read", id=q)
+        odd = next(e for e in reversed(record["events"])
+                   if e["role"] == "file" and e["file"]["name"] == "c.bin")
+        odd["file"]["kind"] = "utf-16"
+        self.book.save(record)
+        with self.assertRaisesRegex(ValueError, "文本预览失败"):
+            self.call("preview", id=q, file=odd["file"]["id"])
+        recovered = self.call("create", title="恢复图片")["id"]
+        pending = self.call("read", id=recovered)
+        pending["events"].append({"role": "user", "text": "未发送", "turn": "t",
+                                  "time": "2026-01-01T10:00:00+08:00", "image_id": 5})
+        self.book.save(pending)
+        restored = self.call("read", id=recovered)
+        self.assertEqual(restored["draft"], "未发送")
+        self.assertIsNone(restored["draft_image"])
+        self.assertEqual(self.call("read", id=recovered)["draft"], "未发送")
+
+    def test_export_and_agent_tolerate_dirty_optional_fields(self):
+        from pathlib import Path
+        q = self.call("create", title="脏导出")["id"]
+        self.call("note", id=q, text="本地记录")
+        record = self.call("read", id=q)
+        record["analysis"] = None
+        record["events"].extend([
+            {"role": "assistant", "text": "reply", "time": "2026-01-01T10:00:00+08:00", "model": 5,
+             "finish_reason": 3, "estimate": ["bad"], "reasoning_content": "private-thought", "system": 7},
+            {"role": "user", "text": "question", "time": "2026-01-01T10:01:30+08:00"},
+            {"role": "weird", "text": "misc", "time": "2026-01-01T10:01:00+08:00", "reasoning_content": "r"},
+            {"role": "manual", "text": "legacy manual", "time": "2026-01-01T10:02:00+08:00"},
+        ])
+        self.book.save(record)
+        exported = Path(self.call("export", id=q)["path"])
+        with ZipFile(exported) as archive:
+            self.assertIsNone(archive.testzip())
+            self.assertIn("操作笔记.md", archive.namelist())
+        handoff = self.call("agent", id=q, zip=True)
+        with ZipFile(handoff["path"]) as archive:
+            article = archive.read("WP.md").decode("utf8")
+            manifest = json.loads(archive.read("manifest.json"))
+            self.assertIn("misc", article)
+            self.assertEqual(len(manifest["manual"]), 1)
+            self.assertIsNone(archive.testzip())

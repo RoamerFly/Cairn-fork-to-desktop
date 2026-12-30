@@ -104,6 +104,9 @@ def main():
             assert abs((bounds.Top + bounds.Height / 2) - (screen.physical_y + screen.physical_height / 2)) < 110, f"vertical: bounds={bounds}, screen={screen}"
             if args.fixture:
                 wait_for("!jobPending")
+                deadline = time.monotonic() + 15
+                while host.service.busy and time.monotonic() < deadline:
+                    time.sleep(0.05)
                 if not host.service.status()["server"]:
                     wait_for("document.querySelector('[data-job=\"stop\"]').disabled")
                     host.service.compose_running = True

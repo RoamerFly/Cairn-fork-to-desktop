@@ -45,11 +45,17 @@ def decode_base64(data):
         raise ValueError("附件内容格式无效，请重新选择文件") from exc
 
 
+FILE_KINDS = frozenset({
+    "binary", "utf-8-sig", "utf-16", "gb18030",
+    "image/png", "image/jpeg", "image/gif", "image/webp",
+})
+
+
 def valid_file_meta(meta):
     return (isinstance(meta, dict) and isinstance(meta.get("id"), str)
             and isinstance(meta.get("name"), str) and isinstance(meta.get("sha256"), str)
             and type(meta.get("size")) is int and meta["size"] >= 0
-            and isinstance(meta.get("kind"), str))
+            and isinstance(meta.get("kind"), str) and meta["kind"] in FILE_KINDS)
 
 
 def valid_event(event):
@@ -300,7 +306,7 @@ def add_runs(question, body):
         if body["action"] == "append_runs" and any(e["role"] == "file" for e in events):
             data = body["attachment"].get("data")
             digest = hashlib.sha256(decode_base64(data)).hexdigest()
-            if not any(e.get("file", {}).get("sha256") == digest for e in events):
+            if not any(isinstance(e.get("file"), dict) and e["file"].get("sha256") == digest for e in events):
                 raise ValueError("运行输入与当前主题附件不匹配，请先导入对应附件")
             for entry in fields:
                 append_step(events, entry, imported=True)
@@ -383,8 +389,11 @@ class ContestNotebook:
         if question.get("auto_title") and question["events"]:
             first = question["events"][0]
             if first["role"] in ("file", "user", "note", "statement") or first.get("operation"):
-                text = (first.get("file", {}).get("name") or first.get("operation") or
+                first_file = first.get("file") if isinstance(first.get("file"), dict) else {}
+                text = (first_file.get("name") or first.get("operation") or
                         first.get("statement") or first.get("text", ""))
+                if not isinstance(text, str):
+                    text = ""
                 title = text.strip().split("\n", 1)[0].strip()[:48]
                 topic = re.fullmatch(r"https?://(?:www\.)?ctflearn\.com/challenge/(\d+)/?", title, re.I)
                 if title and not self.report_path(question["id"]).exists():
@@ -405,11 +414,17 @@ class ContestNotebook:
                         and isinstance(draft.get("proofs"), list)
                         and all(isinstance(item, str) for item in draft["proofs"])
                         and type(draft.get("revision")) is int):
+                    allowed = {meta.get("id") for meta in (
+                        e.get("proof") for e in question["events"]) if isinstance(meta, dict)}
+                    proofs = list(dict.fromkeys(
+                        item for item in draft["proofs"] if item in allowed
+                    ))[:12]
+                    draft["proofs"] = proofs
                     crops = draft.get("crops")
                     if isinstance(crops, dict):
                         draft["crops"] = {
                             key: rect for key, rect in crops.items()
-                            if key in draft["proofs"]
+                            if key in proofs
                             and isinstance(rect, list) and len(rect) == 4
                             and all(type(n) is int and 0 <= n <= 10000 for n in rect)
                             and rect[2] - rect[0] >= 100 and rect[3] - rect[1] >= 100
@@ -450,7 +465,8 @@ class ContestNotebook:
         if events and events[-1].get("role") == "user" and ident not in self.busy:
             # A previous process exited between saving the prompt and saving the reply.
             q["draft"] = q["draft"] or str(events[-1].get("text") or "")
-            q["draft_image"] = events[-1].get("image_id")
+            image_id = events[-1].get("image_id")
+            q["draft_image"] = image_id if isinstance(image_id, str) and image_id else None
             events.append({"time": now(), "turn": events[-1].get("turn"), "role": "error",
                            "text": "恢复时未找到这次提问的回复，请核对后手动重试。"})
             self.save(q)
@@ -809,7 +825,8 @@ class ContestNotebook:
             if action == "input_directory":
                 from contest_tools import input_directory
                 folder=input_directory(question)
-                if not folder.is_dir() or not any(e.get("file",{}).get("local_name") for e in events):
+                if not folder.is_dir() or not any(
+                        isinstance(e.get("file"), dict) and e["file"].get("local_name") for e in events):
                     raise ValueError("当前主题没有已保存的工作副本")
                 return {"path":str(folder)}
             if action == "preview":
@@ -837,18 +854,26 @@ class ContestNotebook:
                     raise ValueError("草稿过长")
                 question["draft"] = draft
                 image_id = body.get("image_id")
+                if image_id is not None and not isinstance(image_id, str):
+                    raise ValueError("请选择图片")
                 if image_id:
                     if not file_info(question, image_id)["kind"].startswith("image/"):
                         raise ValueError("请选择图片")
+                else:
+                    image_id = None
                 question["draft_image"] = image_id
                 self.save(question)
                 return {"saved": True}
             if action not in {"note", "chat"}:
                 raise ValueError("未知工作台操作")
             content = required_text(body.get("text"), 320000)
+            image_id = body.get("image_id")
+            if image_id is not None and not isinstance(image_id, str):
+                raise ValueError("请选择图片")
+            image_id = image_id or None
             state = question.get("analysis") or {}
             if (action == "chat" and state.get("status") == "saved" and state.get("environment_links")
-                    and not state.get("files") and not body.get("image_id") and not question.get("draft_image")
+                    and not state.get("files") and not image_id and not question.get("draft_image")
                     and re.fullmatch(r"(?:请)?继续(?:执行|操作|分析)?[。！!…\s]*", content.strip())):
                 question["draft"] = ""
                 self.save(question)
@@ -861,15 +886,15 @@ class ContestNotebook:
             question["version"] = 3
             question["draft"] = ""
             if action == "note":
-                if question.get("draft_image") or body.get("image_id"):
+                if question.get("draft_image") or image_id:
                     raise ValueError("保存笔记前请取消待发送的图片。")
                 events.append(event)
                 self.save(question)
                 return question
             included = [e["turn"] for e in events if e["role"] == "assistant" and not e.get("automatic")]
             history = set(included)
-            if body.get("image_id"):
-                event["image_id"] = body["image_id"]
+            if image_id:
+                event["image_id"] = image_id
             question["draft_image"] = None
             messages = [message(question, e, model) for e in events
                         if e["turn"] in history and e["role"] in {"user", "assistant"}]

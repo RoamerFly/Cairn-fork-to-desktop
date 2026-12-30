@@ -27,6 +27,10 @@ def redact(text):
     return re.sub(r"(?i)\bBearer[ \t]+[^\s\"']+", "Bearer [已遮盖]", text)
 
 
+def text_of(value):
+    return value if isinstance(value, str) else ""
+
+
 def topic_evidence(topic, index):
     tag = f"Q{index:03}"
     events = topic["events"]
@@ -39,30 +43,37 @@ def topic_evidence(topic, index):
         rows.append("未保存任何事件，请先补充任务及实际操作。")
     elif not any(e["role"] in ("note", "step", "manual") for e in events):
         rows.append("没有手动操作记录或笔记。请核实本人做过哪些步骤及核验状态。")
-    files = {e["file"]["id"]: e["file"]["name"] for e in events if e["role"] == "file"}
+    files = {e["file"]["id"]: e["file"]["name"] for e in events
+             if e["role"] == "file" and isinstance(e.get("file"), dict)}
     turns = {}
     versions = {}
+    steps = 0
     for n, event in enumerate(events, 1):
         role = event["role"]
         ref = f"{tag}-E{n:03}"
         title = ROLES.get(role, "其他记录")
         if role == "step":
-            versions[event["turn"]] = ref
-            title = ("本地 Python" if event.get("native") else "外部运行记录" if event.get("imported") else "用户记录的操作") + f" · V{len(versions)}"
-        if role in ("verdict", "manual") and event.get("run") in versions:
+            steps += 1
+            turn = event.get("turn")
+            if isinstance(turn, str) and turn:
+                versions[turn] = ref
+            title = ("本地 Python" if event.get("native") else "外部运行记录" if event.get("imported") else "用户记录的操作") + f" · V{steps}"
+        if role in ("verdict", "manual") and isinstance(event.get("run"), str) and event["run"] in versions:
             title += " · 关联 " + versions[event["run"]]
         if role == "user":
-            turns[event.get("turn")] = ref
-        elif role in ("assistant", "error") and event.get("turn") in turns:
+            if isinstance(event.get("turn"), str):
+                turns[event["turn"]] = ref
+        elif role in ("assistant", "error") and isinstance(event.get("turn"), str) and event["turn"] in turns:
             title += " · 对应 " + turns[event["turn"]]
         rows.append(f"### {ref}　{title}")
         rows.append(literal(event.get("time", "")))
-        if role == "file":
+        if role == "file" and isinstance(event.get("file"), dict):
             f = event["file"]
-            rows.append(literal(f'{f["name"]} · {f["size"]} B · SHA-256 {f["sha256"]}'))
-        elif role == "step" and event.get("fields"):
-            if event.get("code_sha256"):
-                rows.append("本地原代码 SHA-256 " + event["code_sha256"] + "（交接文本可能已脱敏）")
+            rows.append(literal(f'{f.get("name", "")} · {f.get("size", "")} B · SHA-256 {f.get("sha256", "")}'))
+        elif role == "step" and isinstance(event.get("fields"), dict):
+            code_sha = event.get("code_sha256")
+            if isinstance(code_sha, str) and code_sha:
+                rows.append("本地原代码 SHA-256 " + code_sha + "（交接文本可能已脱敏）")
             for key, label in STEP_FIELDS.items():
                 value = event["fields"].get(key)
                 if value:
@@ -87,33 +98,42 @@ def bundle(path, topics, text, originals, proofs):
     with ZipFile(path, "w", ZIP_DEFLATED) as archive:
         for i, topic in enumerate(topics, 1):
             versions = {}
-            source = topic.get("analysis", {}).get("public_statement")
-            if source:
+            analysis = topic.get("analysis") if isinstance(topic.get("analysis"), dict) else {}
+            source = analysis.get("public_statement")
+            if isinstance(source, str) and source:
                 add(f"Q{i:03}/公开任务描述.txt", redact(source).encode())
-            report = topic.get("analysis", {}).get("report")
-            if report:
+            report = analysis.get("report")
+            if isinstance(report, str) and report:
                 add(f"Q{i:03}/复现记录.md", literal(redact(report)).encode())
+            step_count = 0
             for j, event in enumerate(topic["events"], 1):
                 ref = f"Q{i:03}-E{j:03}"
                 if event["role"] == "step":
-                    versions[event["turn"]] = ref
-                    path_step = f"Q{i:03}/runs/V{len(versions):03}.json"
-                    fields = {k: redact(v) for k, v in event.get("fields", {}).items()}
-                    data = dict(event=ref, revision=len(versions), recorded=event.get("time", ""),
+                    step_count += 1
+                    turn = event.get("turn")
+                    if isinstance(turn, str) and turn:
+                        versions[turn] = ref
+                    path_step = f"Q{i:03}/runs/V{step_count:03}.json"
+                    raw_fields = event.get("fields") if isinstance(event.get("fields"), dict) else {}
+                    fields = {k: redact(text_of(v)) for k, v in raw_fields.items()}
+                    data = dict(event=ref, revision=step_count, recorded=event.get("time", ""),
                                 imported=event.get("imported", False), fields=fields,
                                 original_code_sha256=event.get("code_sha256"))
                     if event.get("native"):
                         data.update(native=True, file_id=event.get("file_id", ""))
                     add(path_step, json.dumps(data, ensure_ascii=False, indent=2).encode())
-                    runs.append(dict(event=ref, revision=len(versions), path=path_step))
+                    runs.append(dict(event=ref, revision=step_count, path=path_step))
                     if event.get("native"):
-                        script = path_step[:-5] + ".py"
-                        add(script, fields["code"].encode())
-                        runs[-1]["script"] = script
-                        if event.get("guest_source"):
-                            guest=path_step[:-5]+".monty.txt"
-                            add(guest,event["guest_source"].encode())
-                            runs[-1]["guest_source"]=guest
+                        code = fields.get("code")
+                        if isinstance(code, str):
+                            script = path_step[:-5] + ".py"
+                            add(script, code.encode())
+                            runs[-1]["script"] = script
+                        guest = event.get("guest_source")
+                        if isinstance(guest, str) and guest:
+                            guest_path = path_step[:-5] + ".monty.txt"
+                            add(guest_path, guest.encode())
+                            runs[-1]["guest_source"] = guest_path
                         if event.get("automatic"):
                             runs[-1]["file_ids"] = event.get("file_ids", [])
                             if event.get("tools"):
@@ -128,26 +148,27 @@ def bundle(path, topics, text, originals, proofs):
                         runs[-1]["environment"] = env_path
                 elif event["role"] == "manual":
                     manual.append(dict(event=ref, run=versions.get(event.get("run")), recorded=event.get("time", ""),
-                                       operation=redact(event["operation"]), result=redact(event["result"]), screenshot=None))
+                                       operation=redact(text_of(event.get("operation"))),
+                                       result=redact(text_of(event.get("result"))), screenshot=None))
                 elif event["role"] == "verdict":
                     verdicts.append(dict(event=ref, run=versions.get(event.get("run")),
-                                         recorded=event.get("time", ""), state=event.get("state", ""),
+                                         recorded=event.get("time", ""), state=text_of(event.get("state")),
                                          proof_kind=event.get("proof_kind", "未标注" if event.get("proof") else "无截图"),
                                          time_source=event.get("time_source", "未标注" if event.get("submitted") else ""),
-                                         platform_time=redact(event.get("platform_time", "")),
-                                         receipt_id=redact(event.get("receipt_id", "")),
-                                         submitted_beijing=event.get("submitted",""),
-                                         url=redact(event.get("url","")), answer=redact(event.get("answer","")),
-                                         feedback=redact(event.get("feedback","")), screenshot=None))
+                                         platform_time=redact(text_of(event.get("platform_time"))),
+                                         receipt_id=redact(text_of(event.get("receipt_id"))),
+                                         submitted_beijing=text_of(event.get("submitted")),
+                                         url=redact(text_of(event.get("url"))), answer=redact(text_of(event.get("answer"))),
+                                         feedback=redact(text_of(event.get("feedback"))), screenshot=None))
                 proof = bool(event.get("proof"))
                 meta = event.get("proof") or event.get("file")
-                if not meta:
+                if not meta or not isinstance(meta, dict):
                     continue
                 kind = "screenshots" if proof else "files"
-                item = dict(event=ref, kind=kind, name=redact(meta["name"]), size=meta["size"],
-                            sha256=meta["sha256"], path=None)
+                item = dict(event=ref, kind=kind, name=redact(text_of(meta.get("name"))), size=meta.get("size"),
+                            sha256=text_of(meta.get("sha256")), path=None)
                 if not proof:
-                    item["file_id"] = meta["id"]
+                    item["file_id"] = meta.get("id")
                 include = proofs if proof else originals
                 if include:
                     _, raw = read_verified(topic, meta)
@@ -155,11 +176,13 @@ def bundle(path, topics, text, originals, proofs):
                     if len(safe.encode("utf8")) > 160:
                         safe = safe[:30] + "-" + safe[-8:]
                     if proof:
-                        safe = "proof." + meta["kind"].split("/")[-1]
+                        safe = "proof." + text_of(meta.get("kind")).split("/")[-1]
                     item["path"] = f"Q{i:03}/{kind}/E{j:03}-{safe}"
                     add(item["path"], raw)
                     if proof:
-                        (manual if event["role"] == "manual" else verdicts)[-1]["screenshot"] = item["path"]
+                        target = manual if event["role"] == "manual" else verdicts if event["role"] == "verdict" else []
+                        if target:
+                            target[-1]["screenshot"] = item["path"]
                 entries.append(item)
         index = {"version": 2, "manual": manual, "topics": len(topics), "originals": originals,
                  "screenshots": proofs, "files": entries, "runs": runs, "verdicts": verdicts}
