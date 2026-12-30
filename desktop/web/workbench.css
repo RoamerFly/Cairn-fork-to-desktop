@@ -1,0 +1,31 @@
+/* Workbench drawer docked inside the task graph page. */
+#workbench-backdrop{position:absolute;inset:0;z-index:39;background:#0b1020a6;backdrop-filter:blur(2px)}
+#contest.workbench{position:absolute;inset:0 0 0 auto;width:min(1000px,82vw);height:100%;z-index:40;overflow:hidden;padding:0;background:var(--canvas,#121316);border-left:1px solid var(--line,#303137);box-shadow:-18px 0 48px #0007;container-type:inline-size;container-name:wb;animation:wb-slide .16s ease-out}
+@keyframes wb-slide{from{transform:translateX(24px);opacity:.4}to{transform:none;opacity:1}}
+#contest.workbench .settings-wrap{height:100%;max-width:none;margin:0;overflow:hidden}
+#contest.workbench .columns{height:100%;max-width:none;margin:0}
+#contest.workbench .card{height:100%}
+#workbench-close{position:absolute;top:10px;right:12px;z-index:8;padding:4px 10px!important;font-size:12px;line-height:1.5;background:#202126;border:1px solid var(--line);border-radius:8px;color:var(--secondary);cursor:pointer}
+#workbench-close:hover{color:var(--text)}
+#contest.workbench .studio-head{padding-right:84px}
+#contest.workbench .wb-clock-row{min-height:22px}
+#contest-clock{font-size:12px;font-variant-numeric:tabular-nums;color:var(--accent)}
+#contest-clock.warning{color:#fda4af}
+#contest.workbench .sidebar{padding-top:16px}
+@media(max-width:900px){#contest.workbench{width:100vw}}
+@container wb (max-width:720px){#contest .columns{grid-template-columns:220px minmax(0,1fr)}}
+
+/* Runtime environment dialog reuses the shell controls. */
+dialog.env-dialog .welcome h1{font-size:20px}
+dialog.env-dialog .columns{max-width:none;margin:0 0 16px;align-items:start}
+dialog.env-dialog .card{background:var(--panel);border-color:var(--line);box-shadow:none;color:var(--text)}
+dialog.env-dialog .card h2{color:var(--text)}
+dialog.env-dialog .help,dialog.env-dialog .path{color:var(--secondary)}
+dialog.env-dialog .status-line{border-color:var(--line);color:var(--text)}
+dialog.env-dialog button{background:#202126;border-color:var(--line);color:var(--text)}
+dialog.env-dialog button.primary{background:var(--active);border-color:transparent;color:#fff}
+dialog.env-dialog .banner{position:static}
+
+body .top .state{display:inline-block;margin-left:auto}
+body .top button:last-child{margin-left:0}
+body:has(#contest.workbench:not(.hidden)) .state{display:inline-block}

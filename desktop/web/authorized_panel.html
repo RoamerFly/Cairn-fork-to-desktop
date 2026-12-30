@@ -1,0 +1,34 @@
+<!-- Desktop authorized local directories -->
+<div x-show="sideTab === 'authorized'" class="flex-1 overflow-y-auto p-4 space-y-3 bg-slate-50/40">
+  <div class="flex items-center justify-between gap-2">
+    <h3 class="text-sm font-semibold text-slate-700">本机授权文件目录</h3>
+    <button type="button" @click="pickAuthorizedFolder('project')" class="text-xs text-brand-600">+ 选择目录</button>
+  </div>
+  <p class="text-xs text-slate-400 leading-relaxed">选中的本机文件夹会只读挂载到 Worker 容器的 /home/kali/authorized/ 下，Agent 可直接读取其中文件。默认不授权任何目录。</p>
+  <template x-if="selectedProjectId">
+    <div class="space-y-2">
+      <template x-for="(dir, idx) in authorizedDirs" :key="dir">
+        <div class="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600 space-y-1">
+          <div class="flex items-start gap-2">
+            <span class="flex-1 break-all" x-text="dir"></span>
+            <button type="button" @click="removeAuthorized('project', idx)" class="text-slate-300 hover:text-rose-500 shrink-0" title="移除">&times;</button>
+          </div>
+          <p x-show="authorizedMount(dir)" class="text-[11px] text-slate-400 break-all" x-text="'容器内只读位置：' + authorizedMount(dir)"></p>
+          <p x-show="authorizedExisting[dir] === false" class="text-[11px] text-rose-600 leading-relaxed">目录已不存在或被移动，请移除后重新选择；重建 Worker 前需要先修正列表。</p>
+          <p x-show="authorizedWarning(dir)" class="text-[11px] text-amber-700 leading-relaxed" x-text="authorizedWarning(dir)"></p>
+        </div>
+      </template>
+      <p x-show="!authorizedDirs.length" class="text-xs text-slate-400 rounded-xl border border-dashed border-slate-200 px-3 py-4 text-center">尚未授权本机目录</p>
+      <div class="flex gap-2">
+        <input x-model="authorizedDraft" @keydown.enter.prevent="addAuthorizedDraft('project')" placeholder="或粘贴文件夹完整路径后回车" class="flex-1 px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs bg-white">
+        <button type="button" @click="addAuthorizedDraft('project')" class="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-600">添加</button>
+      </div>
+      <div class="flex items-center gap-2">
+        <button type="button" @click="saveAuthorizedDirs()" :disabled="authorizedBusy || !authorizedDirty" class="px-3 py-1.5 rounded-lg bg-brand-500 text-white text-xs disabled:opacity-40" x-text="authorizedBusy ? '正在保存…' : '保存并应用'"></button>
+        <button type="button" @click="resetWorkerContainer()" :disabled="authorizedBusy" class="px-3 py-1.5 rounded-lg border border-amber-200 text-amber-700 text-xs bg-white" title="仅删除该任务的 Worker 容器，下次运行时按最新授权目录重建">重置 Worker 容器</button>
+      </div>
+      <p class="text-[11px] text-slate-400 leading-relaxed">保存时若任务空闲，会自动重置 Worker 容器，新挂载在下次运行时生效；任务运行中仅保存，待阶段结束后再重置。重置不删除工作区文件与历史记录。</p>
+      <p x-show="authorizedMessage" class="text-xs text-slate-500 break-words" x-text="authorizedMessage"></p>
+    </div>
+  </template>
+</div>

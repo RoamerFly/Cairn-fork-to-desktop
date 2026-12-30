@@ -15,6 +15,7 @@ from cairn.dispatcher.runtime.cancellation import TaskCancellation
 from cairn.dispatcher.runtime.containers import ContainerManager
 from cairn.dispatcher.runtime.heartbeat import HeartbeatLease
 from cairn.dispatcher.tasks.common import (
+    authorized_dirs_note,
     best_effort_release,
     cancel_reason,
     did_timeout,
@@ -90,9 +91,9 @@ def run_bootstrap_task(
                 return "unhealthy"
 
         prompt = render_prompt(
-            load_prompt(config.runtime.prompt_group, "bootstrap.md"),
+            load_prompt(config.runtime.prompt_group, "bootstrap.md", config.runtime.output_language),
             _bootstrap_prompt_replacements(project),
-        )
+        ) + authorized_dirs_note(container_manager, project.project.id)
 
         session = driver.prepare_session()
         execute = driver.build_execute(worker, prompt, session)
@@ -104,6 +105,7 @@ def run_bootstrap_task(
             worker,
             execute.argv,
             phase="bootstrap",
+            intent_id=intent.id,
             timeout_seconds=config.tasks.bootstrap.timeout,
             lease=lease,
             cancellation=cancellation,
@@ -287,7 +289,7 @@ def _try_conclude_fallback(
     container_name = container_manager.ensure_running(project.project.id)
 
     prompt = render_prompt(
-        load_prompt(config.runtime.prompt_group, "bootstrap_conclude.md"),
+        load_prompt(config.runtime.prompt_group, "bootstrap_conclude.md", config.runtime.output_language),
         _bootstrap_prompt_replacements(project),
     )
     conclude_argv = driver.build_conclude(worker, prompt, session)
@@ -299,6 +301,7 @@ def _try_conclude_fallback(
         worker,
         conclude_argv,
         phase="bootstrap_conclude",
+        intent_id=intent.id,
         timeout_seconds=config.tasks.bootstrap.conclude_timeout,
         lease=lease,
         cancellation=cancellation,

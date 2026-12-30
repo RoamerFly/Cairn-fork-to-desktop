@@ -16,6 +16,7 @@ from cairn.dispatcher.runtime.cancellation import TaskCancellation
 from cairn.dispatcher.runtime.containers import ContainerManager
 from cairn.dispatcher.runtime.heartbeat import HeartbeatLease
 from cairn.dispatcher.tasks.common import (
+    authorized_dirs_note,
     best_effort_release_reason,
     cancel_reason,
     did_timeout,
@@ -101,7 +102,7 @@ def run_reason_task(
             len(open_intents),
         )
         prompt = render_prompt(
-            load_prompt(config.runtime.prompt_group, "reason.md"),
+            load_prompt(config.runtime.prompt_group, "reason.md", config.runtime.output_language),
             {
                 "graph_yaml": write_graph_snapshot_reference(
                     container_manager,
@@ -113,7 +114,7 @@ def run_reason_task(
                 "open_intents": format_open_intents(open_intents),
                 "max_intents": str(config.tasks.reason.max_intents),
             },
-        )
+        ) + authorized_dirs_note(container_manager, project.project.id)
 
         session = driver.prepare_session()
         command = driver.build_execute(worker, prompt, session)

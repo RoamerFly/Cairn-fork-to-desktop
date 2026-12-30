@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cairn 桌面版</title><link rel="icon" href="/desktop-icons/cairn.ico">
+<link rel="stylesheet" href="/desktop-assets/shell.css">
+<link rel="stylesheet" href="/desktop-assets/contest.css"><link rel="stylesheet" href="/desktop-assets/studio.css"><link rel="stylesheet" href="/desktop-assets/workbench.css">
+</head><body>
+<nav class="top">
+ <span class="brand"><img src="/desktop-icons/cairn.png" alt="Cairn 图标">CAIRN<span class="version">__VERSION__</span></span>
+ <button class="tab active" id="graph-tab" onclick="show('graph')">任务过程图</button>
+ <button class="tab" id="workbench-tab" aria-pressed="false" onclick="toggleWorkbench()">工作台</button>
+ <button class="tab" id="settings-tab" onclick="show('settings')">设置</button>
+ <span class="graph-note">Codex · DeepSeek</span>
+ <button id="state" class="state" title="查看运行环境" onclick="openEnv()">正在读取状态</button>
+ <button onclick="openAbout()">关于</button>
+</nav>
+<div id="notice" class="banner hidden" role="status"></div>
+
+<dialog id="env-dialog" class="env-dialog" aria-labelledby="env-title"><header><h2 id="env-title">运行环境</h2><button type="button" onclick="closeEnv()">关闭</button></header><div class="columns"><div>
+ <div class="welcome"><h1>运行环境</h1><p>启动执行环境，任务过程图才能创建任务并运行 Agent。</p></div>
+ <section class="card"><h2>任务运行环境 <span class="tag">Docker</span></h2>
+  <div class="status-line"><span>执行器</span><span>Codex Worker</span></div>
+  <div class="status-line"><span>模型</span><span id="current-model">正在读取</span></div>
+  <div class="status-line"><span>任务输出</span><span id="current-language">简体中文</span></div>
+  <div class="actions"><button data-job="start" class="primary" onclick="action('start')">构建并启动</button><button onclick="show('settings')">配置模型与语言</button></div>
+  <p class="help">点击后会自动打开已安装的 Docker Desktop、等待 Linux 引擎，并准备 Worker 镜像与 Cairn 服务。任务创建与管理位于任务过程图页。镜像下载缓慢时可在设置页配置 Docker 代理。</p>
+ </section>
+ <section class="card" style="margin-top:20px"><h2>环境与数据</h2>
+  <div class="status-line"><span>Docker 引擎</span><span id="docker">正在检测</span></div>
+  <div class="status-line"><span>Cairn 服务</span><span id="server">正在检测</span></div>
+  <p class="path" id="storage"></p>
+  <div class="actions"><button data-job onclick="action('check')">检查环境</button><button onclick="action('open_output')">打开任务文件</button><button data-job="stop" onclick="action('stop')">停止服务</button><button id="cancel-job" class="hidden" onclick="cancelJob()">取消当前操作</button></div>
+  <p class="help">报告与证据位于 output／项目编号／workspace。阶段日志位于 workspace／.cairn／runs。停止服务后仍可查看历史图、回放与归档。</p>
+ </section></div>
+ <section class="card"><h2 style="display:flex;justify-content:space-between;align-items:center">运行日志<button data-job onclick="action('logs')">读取服务日志</button></h2>
+  <pre id="logs" class="log"></pre><div class="actions"><button onclick="copyLogs()">复制日志</button><button class="primary" onclick="closeEnv()">返回任务过程图 →</button></div>
+  <p class="help">点击事实节点或行动连线，在右侧查看详情、来源与执行记录。</p>
+ </section></div></dialog>
+<div id="stage" class="stage">
+<iframe id="graph" title="任务过程图" src="/graph"></iframe>
+<!-- contest notebook -->
+</div>
+<script defer src="/desktop-assets/editor.js"></script>
+<script defer src="/desktop-assets/analysis.js"></script>
+<script defer src="/desktop-assets/report.js"></script>
+<script defer src="/desktop-assets/contest.js"></script>
+<main id="settings" class="hidden"><div class="settings-wrap">
+ <div class="welcome"><h1>设置</h1><p>在线对话只需配置模型。写报告、记笔记和本地 Python 无需密钥。</p></div>
+ <div class="settings-grid">
+  <section class="card wide"><h2>对话模型</h2>
+   <label class="field" for="key">DeepSeek API Key</label><input id="key" type="password" autocomplete="off" placeholder="留空复用已保存的密钥">
+   <p id="key-state" class="help">密钥只保存在本机数据目录。</p>
+   <details id="model-options"><summary>模型与输出语言</summary><label class="field" for="model">模型</label><select id="model"><option value="deepseek-flash">deepseek-flash</option><option value="deepseek-v4-pro">deepseek-v4-pro</option></select>
+   <label class="field" for="output-language">任务输出语言</label><select id="output-language"><option value="zh-CN">简体中文（推荐）</option><option value="en">English</option><option value="auto">跟随原提示词</option></select>
+   <p class="help">任务语言仅影响后续任务。更新容器任务的配置后，需在运行环境中重新构建并启动。</p></details>
+   <div class="actions"><button id="save-model" data-job class="primary" onclick="action('save')">保存设置</button><button id="back-model" onclick="backFromSettings()">返回任务过程图</button></div>
+   <p class="help">密钥保存在本机。在线对话可能产生费用。</p>
+  </section>
+  <details class="wide" id="advanced-settings"><summary>更多设置 · 任务图、网络、存储与关闭行为</summary>
+  <div class="settings-grid"><section class="card wide"><h2>图界面偏好</h2>
+   <label class="field" for="layout">图布局</label><select id="layout"><option value="klay_tb">Klay · 纵向</option><option value="klay_lr">Klay · 横向</option><option value="dagre_tb">Dagre · 纵向</option><option value="dagre_lr">Dagre · 横向</option><option value="elk_tb">ELK · 纵向</option><option value="elk_lr">ELK · 横向</option></select>
+   <label class="field" for="actor">人工操作名称</label><input id="actor" maxlength="100" value="用户">
+   <label class="field" for="panel-width">详情面板宽度（像素）</label><input id="panel-width" type="number" min="260" max="1500" value="390">
+   <div class="actions"><button id="save-ui" onclick="savePreferences()">保存界面偏好</button></div>
+   <p class="help">保存后立即应用。图页中调整布局或拖动面板也会保存，重新打开 EXE 后继续使用。</p>
+  </section>
+  <section class="card wide" id="proxy-settings"><h2>网络代理 · Docker 镜像下载</h2>
+   <p class="help">首次启动会从镜像仓库下载 Worker 和应用基础镜像。这部分由 Docker Desktop 管理，请在 Docker Desktop 中设置代理：</p>
+   <p class="path">Settings → Resources → Proxies → Containers proxy</p>
+   <p class="help">选择“Same as host proxy”复用主机代理；或选择“Manual configuration”，填写 HTTP / HTTPS 代理地址，例如 <code>http://127.0.0.1:7890</code>，然后应用设置。若 Docker Desktop proxy 也设为手动，请为它填写同样的地址。完成后回到顶栏状态按钮打开的“运行环境”弹窗重试“构建并启动”。</p>
+   <div class="actions"><button onclick="openDockerDesktop()">打开 Docker Desktop</button></div>
+   <p class="help">DeepSeek API Key 只用于模型请求，无法改变 Docker 镜像下载线路。容器内访问模型 API 的代理是另一项配置，不能用此处的 Docker 镜像代理替代。</p>
+  </section>
+  <section class="card wide"><h2>执行环境与本机存储</h2>
+   <div class="status-line"><span>后台任务</span><span>Docker · 独立项目容器</span></div>
+   <p class="help">工作台的 Python 脚本在本机运行，任务过程图由 Docker 执行。</p>
+   <label class="field">数据根目录</label><p id="settings-storage" class="path"></p>
+   <div class="status-line"><span>数据占用</span><span id="storage-total">正在读取…</span></div>
+   <div id="storage-usage" class="storage-usage"></div>
+   <p class="help" id="storage-partial" hidden>统计耗时较长，以上为部分结果；再次刷新可继续估算。</p>
+   <p class="help" id="storage-temp-note">正在检查过期临时项…</p>
+   <div class="actions"><button onclick="action('open_storage')">打开数据目录</button><button onclick="action('open_output')">打开任务产物</button><button id="storage-refresh" onclick="loadStorageUsage(true)">刷新占用</button><button id="storage-clean" onclick="cleanupStorage()" disabled>清理过期临时项</button></div>
+   <p class="help">data 存放数据库与设置；output 存放每个项目的报告、证据和执行记录。清理仅删除超过 24 小时的临时项，不会删除报告、对话或附件。便携使用时将 EXE、python 和 CairnDesktopData 一起复制。</p>
+  </section>
+  <section class="card wide"><h2>关闭行为</h2><label class="field" for="close-behavior">关闭主窗口时</label><select id="close-behavior"><option value="ask">每次询问</option><option value="exit">退出前询问</option><option value="tray">最小化到系统托盘</option></select><div class="actions"><button id="save-close" onclick="saveCloseBehavior()">保存关闭行为</button></div><p id="close-choice" class="help">退出程序前会显示确认弹窗；选择托盘后，关闭窗口会隐藏程序并继续运行任务。</p><p class="help">即使曾记住“退出”，现在也会再次确认。托盘菜单的“退出”同样会弹窗确认。</p></section>
+ </div></details></div><p class="settings-foot">Cairn 桌面版 __VERSION__ · 开发者 RoamerFly</p>
+</div></main>
+<div id="about" class="about hidden" role="dialog" aria-modal="true" aria-labelledby="about-title" onclick="if(event.target===this)closeAbout()"><section class="card">
+ <img src="/desktop-icons/cairn.png" alt="Cairn 图标"><h2 id="about-title">Cairn 桌面版 __VERSION__</h2>
+ <p>开发者：RoamerFly<br>Cairn 核心：0.2.1<br>界面：WebView2<br>脚本：本地 Python<br>后台：Codex Worker · DeepSeek API · Docker</p>
+ <p><a target="_blank" rel="noreferrer" href="https://github.com/RoamerFly">开发者主页</a> · <a target="_blank" rel="noreferrer" href="https://github.com/RoamerFly/Cairn-fork-to-desktop">项目仓库</a> · <a target="_blank" rel="noreferrer" href="https://github.com/RoamerFly/Cairn-fork-to-desktop/issues">问题反馈</a></p>
+ <button id="about-close" onclick="closeAbout()">关闭</button>
+</section></div>
+<div id="shutdown-overlay" class="shutdown-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="shutdown-title">
+ <section class="shutdown-panel">
+  <header class="shutdown-head"><img src="/desktop-icons/cairn.png" alt=""><div><h2 id="shutdown-title">离开 Cairn？</h2><p>选择退出方式，管理正在运行的 Agent 服务</p></div></header>
+  <div class="shutdown-body">
+   <p id="shutdown-error" class="shutdown-error hidden"></p>
+   <div id="shutdown-choices"><p class="shutdown-intro">你可以结束本次桌面会话，或让任务在后台继续运行。</p>
+    <button class="shutdown-option" onclick="closeWindowAction('exit')"><span class="symbol"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 2v10"/><path d="M6.1 5.9a9 9 0 1 0 11.8 0"/></svg></span><span><strong>退出并停止服务</strong><small>停止 Cairn 服务与运行中的任务，然后关闭程序</small></span></button>
+    <button class="shutdown-option tray" onclick="closeWindowAction('tray')"><span class="symbol"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M7 21h10M12 10v6m0 0-3-3m3 3 3-3"/></svg></span><span><strong>最小化到托盘</strong><small>隐藏窗口，任务和服务继续运行；可从托盘恢复</small></span></button>
+    <div class="shutdown-footer"><label><input id="shutdown-remember" type="checkbox">记住此选项，可在设置中更改</label><button id="shutdown-cancel" onclick="hideCloseDialog()">继续使用</button></div>
+   </div>
+   <div id="shutdown-wait" class="hidden"><p class="shutdown-progress">正在停止服务并退出，请稍候。若 Docker 正在执行操作，可能需要等待它结束。</p><div class="shutdown-footer"><span class="help">关闭程序后，历史记录仍会保存在数据目录。</span><button id="shutdown-wait-cancel" class="hidden" onclick="cancelCloseWait()">继续使用</button><button class="shutdown-danger" onclick="forceCloseWindow()">立即退出</button></div></div>
+  </div>
+ </section>
+</div>
+<script>window.DESKTOP_TOKEN='__TOKEN__'</script>
+<script src="/desktop-assets/shell.js"></script>
+</body></html>
